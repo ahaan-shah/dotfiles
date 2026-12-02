@@ -6,6 +6,8 @@ I spent way too many late nights getting this exactly right, so you don't have t
 
 ## Preview
 
+<a href="docs/preview/desktop.webp"><img src="docs/preview/desktop.webp" alt="The whole desktop on an empty workspace: the bar, and EVE answering from the island" width="100%"></a>
+
 Everything below is one workspace, one wallpaper, one shell. Click any of them for the full-size shot.
 
 **The panels**, from the top right of the bar:
