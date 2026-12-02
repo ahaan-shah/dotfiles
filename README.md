@@ -6,9 +6,48 @@ I spent way too many late nights getting this exactly right, so you don't have t
 
 ## Preview
 
-<a href="docs/preview.mp4"><img src="docs/preview.webp" alt="A tour of the shell" width="100%"></a>
+Everything below is one workspace, one wallpaper, one shell. Click any of them for the full-size shot.
 
-[Watch it in full quality](docs/preview.mp4)
+**The panels**, from the top right of the bar:
+
+<table>
+  <tr>
+    <td align="center" valign="top"><a href="docs/preview/agents.webp"><img src="docs/preview/agents.webp" alt="Agents panel: usage limits per account and tokens by model" width="170"></a><br><sub>Agents</sub></td>
+    <td align="center" valign="top"><a href="docs/preview/battery.webp"><img src="docs/preview/battery.webp" alt="Battery panel: charge history, health and power profiles" width="170"></a><br><sub>Battery</sub></td>
+    <td align="center" valign="top"><a href="docs/preview/wifi.webp"><img src="docs/preview/wifi.webp" alt="Wi-Fi panel: latency, throughput and a radar of networks" width="170"></a><br><sub>Wi-Fi</sub></td>
+    <td align="center" valign="top"><a href="docs/preview/bluetooth.webp"><img src="docs/preview/bluetooth.webp" alt="Bluetooth panel: saved and nearby devices" width="170"></a><br><sub>Bluetooth</sub></td>
+    <td align="center" valign="top"><a href="docs/preview/tailscale.webp"><img src="docs/preview/tailscale.webp" alt="Tailscale panel: your devices and who is online" width="170"></a><br><sub>Tailscale</sub></td>
+  </tr>
+</table>
+
+**The island**, which is what the clock turns into:
+
+<table>
+  <tr>
+    <td align="center" valign="top"><a href="docs/preview/tasks.webp"><img src="docs/preview/tasks.webp" alt="Tasks dropping out of the clock, with due dates and priority dots" width="300"></a><br><sub>Tasks · <code>SUPER+SHIFT+T</code></sub></td>
+    <td align="center" valign="top"><a href="docs/preview/reminders.webp"><img src="docs/preview/reminders.webp" alt="Reminders, each with its time and how long until it fires" width="300"></a><br><sub>Reminders · <code>SUPER+SHIFT+R</code></sub></td>
+  </tr>
+  <tr>
+    <td align="center" valign="top"><a href="docs/preview/calendar.webp"><img src="docs/preview/calendar.webp" alt="Calendar month view with a year progress bar" width="200"></a><br><sub>Calendar · <code>SUPER+SHIFT+C</code></sub></td>
+    <td align="center" valign="top"><a href="docs/preview/gita.webp"><img src="docs/preview/gita.webp" alt="Bhagavad Gita reader showing a verse, its transliteration and translation" width="300"></a><br><sub>Bhagavad Gita · <code>SUPER+SHIFT+G</code></sub></td>
+  </tr>
+</table>
+
+**EVE**, `SUPER+SPACE`, and **the dock** along the bottom:
+
+<p align="center">
+  <a href="docs/preview/eve.webp"><img src="docs/preview/eve.webp" alt="EVE's prompt: What should I do?" width="320"></a>
+  <br>
+  <a href="docs/preview/dock.webp"><img src="docs/preview/dock.webp" alt="The dock with pinned apps and the Downloads drawer" width="520"></a>
+</p>
+
+**Made for:** Arch Linux (a minimal `archinstall`), Hyprland 0.57 and Quickshell 0.3. It's built and lived in daily on a laptop with Intel graphics plus an NVIDIA GPU, at 2880×1620 and 2× scale, but the installer detects your hardware rather than assuming mine, so a single-GPU machine or a desktop is fine too.
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/ahaan-shah/dotfiles/main/install/bootstrap.sh | bash
+```
+
+Run that from the TTY after a fresh minimal `archinstall`. The details are in [Installing it](#installing-it-its-one-line-i-swear) further down.
 
 ## Okay but what is it
 
