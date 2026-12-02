@@ -105,7 +105,7 @@ There's an assistant living in your desktop. Her name's EVE, she's Claude in a l
 ### And the little stuff
 
 - **Voice typing**, `CTRL+.`, runs locally
-- **Screen recording**, `SUPER+Print`, which is how the video up there happened
+- **Screen recording**, `SUPER+Print`
 - **A dock** with pins, previews and a Downloads drawer
 - **A lock screen** with fingerprint unlock, which also blocks new USB devices while you're away
 - **An Alt+Tab switcher**, because of course
