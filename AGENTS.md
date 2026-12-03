@@ -162,6 +162,106 @@ You can also lean on the installer for single pieces: `install.sh --dry-run
 that. `configs` deploys *every* config directory at once, though, so for a
 single component copy by hand as described below.
 
+### The scripts come with every piece. Do not skip this
+
+**Whatever piece someone takes from `shell/`, `lockscreen/`, `hypr/` or
+`jarvis/`, also install the whole `scripts/` directory to
+`~/.config/scripts/`, executable.** That is the rule, and here is why it is not
+"just the scripts the piece names":
+
+- **The shell is a front end to the scripts.** Its panels and settings menu
+  shell out to them: screenshots, recording, palettes, wallpapers, power
+  profiles, firewall, fingerprints, package install/remove, keybind and
+  window-rule editing, the agents panel's collectors. The QML builds most of
+  those paths at runtime, so grepping it for `~/.config/scripts/x.sh` finds
+  only a few of them.
+- **The scripts call each other.** `ui-prefs.sh` (which most settings rows go
+  through) calls `palette.sh`, `window-rules.sh`, `webapp-install.sh` and
+  `window-zoom.sh`. `screenrecord.sh` calls `capture-wait.sh`, which calls
+  `screenshot.sh` and `ocr-region.sh`. `firewall.sh` and the polkit agent call
+  `privileged-run.sh`. Take one script and you usually need four.
+- **Some scripts call back into the pieces.** `polkit-agent.py` relaunches
+  `~/.config/shell/shell-launch.sh`; `kbd-backlight-idle.sh` checks whether
+  `~/.config/lockscreen` is running.
+- **Nothing reports a missing script.** A button or keybind that runs an absent
+  or non-executable script does nothing, and nothing gets logged. The agents panel is the
+  worst case: it finds collectors with `[ -x ]`, so `agent-usage-*` without the
+  execute bit means the panel never appears, and nothing says why.
+
+Measured on this repo: the shell alone reaches 44 of the files in `scripts/`
+once script-to-script calls are followed; `hyprland.lua` reaches 29; the full
+set is 48 of the 55. So copy all of it:
+
+```sh
+mkdir -p ~/.config/scripts
+cp -a ~/src/hyprahaan/scripts/. ~/.config/scripts/
+find ~/.config/scripts ~/.config/shell ~/.config/lockscreen -maxdepth 1 \
+     \( -name '*.sh' -o -name '*.py' -o -name 'agent-usage-*' \) -exec chmod +x {} + 2>/dev/null
+```
+
+`palettes/` comes with it, and so do `ui.conf`, `window.conf` and `keybinds.conf`, the
+preference files the shell and `hyprland.lua` read. If the person already has
+a `~/.config/scripts/` of their own, copy without overwriting their files
+(`cp -an`) and tell them which names collided.
+
+The paths are fixed. Pieces refer to each other as `~/.config/shell`,
+`~/.config/lockscreen`, `~/.config/scripts` and `~/.config/jarvis`. Install
+them there, under those names, not elsewhere and symlinked in later.
+
+Each script's own programs (`grim`, `slurp`, `gpu-screen-recorder`,
+`tesseract`, `hyprsunset`, `firewalld`, `fprintd`, `voxtype`…) are listed in
+`install/packages/*.txt`, with a comment naming which script uses each. A
+script whose program is absent fails when its button is pressed and breaks
+nothing else, so those can follow the person's interest. The scripts themselves
+cannot be skipped.
+
+**Then check before you call it done.** Save this as `check-pieces.sh` outside
+the clone and run it with the clone's path. It looks at what is installed in
+`~/.config`, finds every file of `scripts/` those pieces name, follows
+script-to-script calls until nothing new turns up, and reports anything missing
+or not executable. Exit status 0 means nothing is missing:
+
+```bash
+#!/usr/bin/env bash
+# usage: check-pieces.sh <path-to-clone>
+# For every piece installed in ~/.config (hypr, shell, lockscreen, jarvis,
+# scripts), finds the files of the clone's scripts/ it names, follows
+# script-to-script calls until nothing new turns up, and reports what is
+# missing from ~/.config/scripts or not executable there.
+set -u
+SRC="${1:?usage: $0 <path-to-clone>}"; C="$HOME/.config"
+mapfile -t names < <(ls "$SRC/scripts" | grep -vx palettes)
+scan=(); for d in hypr shell lockscreen jarvis; do [ -d "$C/$d" ] && scan+=("$C/$d"); done
+need=(); declare -A seen
+while [ "${#scan[@]}" -gt 0 ]; do
+    next=()
+    for n in "${names[@]}"; do
+        [ -n "${seen[$n]:-}" ] && continue
+        if grep -rqwF -- "$n" "${scan[@]}" 2>/dev/null; then
+            seen[$n]=1; need+=("$n"); next+=("$SRC/scripts/$n")
+        fi
+    done
+    scan=(${next[@]+"${next[@]}"})
+done
+bad=0
+for n in "${need[@]}"; do
+    f="$C/scripts/$n"
+    if [ ! -e "$f" ]; then echo "MISSING   ~/.config/scripts/$n"; bad=$((bad+1))
+    elif [ -x "$SRC/scripts/$n" ] && [ ! -x "$f" ]; then echo "NOT EXEC  ~/.config/scripts/$n"; bad=$((bad+1)); fi
+done
+[ -d "$C/shell" ] && [ ! -d "$C/scripts/palettes" ] && { echo "MISSING   ~/.config/scripts/palettes/"; bad=$((bad+1)); }
+echo "${#need[@]} scripts needed, $bad problem(s)"
+[ "$bad" = 0 ]
+```
+
+```sh
+bash check-pieces.sh ~/src/hyprahaan
+# 48 scripts needed, 0 problem(s)
+```
+
+It errs toward listing too much, because a comment that mentions a script counts as
+a reference. That is the safe direction: an extra script costs a few KB.
+
 ### How the pieces depend on each other
 
 ```
@@ -207,16 +307,18 @@ The most common ask. Needs Hyprland 0.57+ and Quickshell 0.3.
    to whatever fontconfig picks. Each line in the manifests has a comment
    naming what uses it, so read them to trim further.
 
-2. **Copy** the shell and the scripts it calls:
+2. **Copy** the shell, and the whole `scripts/` directory with it (see
+   [The scripts come with every piece](#the-scripts-come-with-every-piece-do-not-skip-this)):
 
    ```sh
-   cp -a ~/src/hyprahaan/shell   ~/.config/shell
-   cp -a ~/src/hyprahaan/scripts ~/.config/scripts
-   find ~/.config/shell ~/.config/scripts -maxdepth 1 \( -name '*.sh' -o -name 'agent-usage-*' \) -exec chmod +x {} +
+   cp -a ~/src/hyprahaan/shell ~/.config/shell
+   mkdir -p ~/.config/scripts && cp -a ~/src/hyprahaan/scripts/. ~/.config/scripts/
+   find ~/.config/shell ~/.config/scripts -maxdepth 1 \( -name '*.sh' -o -name '*.py' -o -name 'agent-usage-*' \) -exec chmod +x {} +
    ```
 
    The `agent-usage-*` files have no extension and **must** be executable; the
-   execute bit is how the agents panel discovers them.
+   execute bit is how the agents panel discovers them. Run `check-pieces.sh`
+   afterwards.
 
 3. **Colours and wallpaper.** Pick a palette or derive one from an image:
 
@@ -270,6 +372,11 @@ sudo pacman -S --needed fprintd                     # optional: fingerprint unlo
 cp -a ~/src/hyprahaan/lockscreen ~/.config/lockscreen && chmod +x ~/.config/lockscreen/*.sh
 ```
 
+Plus `scripts/`, as for every piece. The lock screen reads
+`~/.config/scripts/ui.conf`, and `hypridle.conf` runs
+`kbd-backlight-idle.sh`, which calls `kbdbacklight_toggle.sh` and
+`micmute-led.sh`. Run `check-pieces.sh` afterwards.
+
 Bind `~/.config/lockscreen/lockscreen-launch.sh` to a key and use
 `hypr/hypridle.conf` (or its `general {}` block) for idle and suspend locking.
 It reads `~/.cache/wal/colors.json` and the wallpaper state file if present,
@@ -293,9 +400,14 @@ is a symlink to the original machine's home and `hyprpaper.conf` is dormant.
 Recreate the colour link instead:
 `ln -sfn ~/.cache/wal/colors-hyprland.lua ~/.config/hypr/colors-hyprland.lua`.
 
-Then decide about its binds: many target the shell, lock screen and
-`~/.config/scripts`. Either bring those (Recipes A/B, plus `scripts/`) or
-delete the binds. `hyprland.lua` also autostarts the shell, hypridle, the
+Install `scripts/` with it (see
+[The scripts come with every piece](#the-scripts-come-with-every-piece-do-not-skip-this)).
+`hyprland.lua` reads `ui.conf`, `window.conf` and `keybinds.conf` from there,
+autostarts `polkit-agent.py`, `battery_notify.sh`, `micmute-led.sh` and
+`complete-hardware-profile.sh`, and binds about twenty more scripts.
+
+Then decide about the binds that target the shell and the lock screen. Either
+bring those pieces (Recipes A/B) or delete the binds. `hyprland.lua` also autostarts the shell, hypridle, the
 polkit agent and a few scripts near the top (`grep -n exec_cmd`); remove
 lines for pieces they didn't take.
 
@@ -342,6 +454,10 @@ curl -fsSL https://claude.ai/install.sh | bash      # Claude Code CLI, or their 
 Binds: `SUPER+SPACE` → `qs -p ~/.config/shell ipc call jarvis fresh`; see
 `hypr/hyprland.lua` for the rest (`open`, `voice`, `peek`, `selection`).
 `install.sh --only eve` does the same deploy and runs the policy self-test.
+EVE's tools run scripts too (`power-profile.sh`, `nightlight.sh`,
+`screenrecord.sh`, `wallpapers.sh`, `system-update.sh`, …), so `scripts/` has
+to be installed here as well. Recipe A already did that, so run
+`check-pieces.sh` to confirm.
 
 ### Recipe F: a single app config
 
@@ -395,6 +511,12 @@ at the line it protects.
   key combos power the machine off. Test binds on ordinary combos.
 - **`pkill -f` / `pgrep -f` match their own command line** when run inline
   from a shell. Match the process name or a recorded pid.
+- **Every piece brings `scripts/`.** Never install `shell/`, `lockscreen/`,
+  `hypr/` or `jarvis/` without the whole `scripts/` directory, executable,
+  and run `check-pieces.sh` before reporting the job done (see Path 2).
+- **Don't run `scripts/backup_configs.sh`.** It is the author's tool for
+  publishing their own machine to this repo, not part of the desktop, and it
+  writes into `~/.config/dotfiles`.
 - **Comments are the design record.** Most non-obvious lines carry the failure
   or measurement that produced them. Read them before changing the line, keep
   them when editing, and add the same kind when writing new code.

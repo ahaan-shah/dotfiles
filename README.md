@@ -123,11 +123,10 @@ curl -fsSL https://raw.githubusercontent.com/ahaan-shah/dotfiles/main/install/bo
 
 It asks for your sudo password once, then it's on its own. Go get a sandwich. A few sandwiches, honestly: it takes **about an hour** and **around 37 GB of disk**, because AUR builds are gonna AUR build. Reboot when it's done, log in at the greeter, and hey, look at you.
 
-Some options, if you're the careful type. I respect that. I wish I was.
+One option, if you're the careful type. I respect that. I wish I was.
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/ahaan-shah/dotfiles/main/install/bootstrap.sh | bash -s -- --interactive    # ask me at every decision
-curl -fsSL https://raw.githubusercontent.com/ahaan-shah/dotfiles/main/install/bootstrap.sh | bash -s -- --with-heavy     # also freesurfer-bin, 18 GiB, you know if you need it
 ```
 
 Don't trust a stranger's curl pipe? Good! Great instinct, honestly. Clone it and read what it would do first:
