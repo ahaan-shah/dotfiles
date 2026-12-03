@@ -19,6 +19,17 @@ this desktop, or an existing setup you want to borrow pieces for?"* Path 1
 overwrites `~/.config` directories (with backups); Path 2 should never do that
 without asking.
 
+> **You do not install packages. The user does.** Never run `pacman -S`,
+> `yay`/`paru`, `flatpak install`, `pip install`, the Claude Code installer, or
+> anything else that puts software on the machine, and never run
+> `bootstrap.sh` or a real `install.sh` run, which install packages
+> themselves. Your job is to work out which packages the pieces need, check
+> which are missing (`pacman -T <pkgs>`, no root needed), and **tell the user
+> exactly what to install and what each one is for**, as commands they can
+> paste. Then carry on with the parts that don't need them, or wait.
+> Read-only commands (`pacman -Q`, `pacman -T`, `pacman -Si`,
+> `install.sh --dry-run`, `--list`) are fine.
+
 Targets: **Arch Linux**, **Hyprland 0.57** (Lua config), **Quickshell 0.3**.
 Other distros can take pieces (Path 2) but the installer refuses anything
 without `/etc/arch-release`.
@@ -59,6 +70,11 @@ anything non-obvious with the installer.
 4. Roughly **37 GB free** and **about an hour**, most of it AUR builds.
 
 ### Run it
+
+**The user runs this, not you.** It installs a few hundred packages, asks for
+their sudo password, and needs the TTY. Give them the line, explain what it
+will do (a `--dry-run` from a clone shows every step, and you may run that),
+and help with whatever it reports at the end.
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/ahaan-shah/dotfiles/main/install/bootstrap.sh | bash
@@ -208,30 +224,43 @@ The paths are fixed. Pieces refer to each other as `~/.config/shell`,
 `~/.config/lockscreen`, `~/.config/scripts` and `~/.config/jarvis`. Install
 them there, under those names, not elsewhere and symlinked in later.
 
-Each script's own programs (`grim`, `slurp`, `gpu-screen-recorder`,
-`tesseract`, `hyprsunset`, `firewalld`, `fprintd`, `voxtype`…) are listed in
-`install/packages/*.txt`, with a comment naming which script uses each. A
-script whose program is absent fails when its button is pressed and breaks
-nothing else, so those can follow the person's interest. The scripts themselves
-cannot be skipped.
+The scripts' own programs (`grim`, `slurp`, `gpu-screen-recorder`,
+`tesseract`, `hyprsunset`, `firewalld`, `fprintd`, `voxtype`…) are packages,
+and the user installs them, not you. See
+[Packages](#packages-work-them-out-tell-the-user-never-install-them) for which
+are required and which only enable one feature. The scripts themselves cannot
+be skipped.
 
 **Then check before you call it done.** Save this as `check-pieces.sh` outside
-the clone and run it with the clone's path. It looks at what is installed in
-`~/.config`, finds every file of `scripts/` those pieces name, follows
-script-to-script calls until nothing new turns up, and reports anything missing
-or not executable. Exit status 0 means nothing is missing:
+the clone and run it with the clone's path. It changes nothing. It looks at
+which pieces are installed in `~/.config` and reports two things:
+
+1. files of `scripts/` those pieces need, following script-to-script calls,
+   that are missing or not executable;
+2. packages those pieces need that are not installed, required first, then
+   optional ones with the feature each enables, and finally the `pacman` and
+   AUR commands **to give the user**.
+
+It exits 0 only when no script and no required package is missing.
 
 ```bash
 #!/usr/bin/env bash
 # usage: check-pieces.sh <path-to-clone>
-# For every piece installed in ~/.config (hypr, shell, lockscreen, jarvis,
-# scripts), finds the files of the clone's scripts/ it names, follows
-# script-to-script calls until nothing new turns up, and reports what is
-# missing from ~/.config/scripts or not executable there.
+# Looks at which pieces are installed in ~/.config (hypr, shell, lockscreen,
+# jarvis) and reports two things, changing nothing:
+#   1. files of the clone's scripts/ those pieces need (following
+#      script-to-script calls) that are missing or not executable;
+#   2. packages those pieces need that are not installed, required first, then
+#      optional ones with what each one enables. Packages are REPORTED, never
+#      installed: hand the commands at the end to the user.
+# Exit 0 only when no script is missing and no required package is missing.
 set -u
 SRC="${1:?usage: $0 <path-to-clone>}"; C="$HOME/.config"
+has() { [ -e "$C/$1" ]; }
+
+# ── 1. scripts ────────────────────────────────────────────────────────────
 mapfile -t names < <(ls "$SRC/scripts" | grep -vx palettes)
-scan=(); for d in hypr shell lockscreen jarvis; do [ -d "$C/$d" ] && scan+=("$C/$d"); done
+scan=(); for d in hypr shell lockscreen jarvis; do has "$d" && scan+=("$C/$d"); done
 need=(); declare -A seen
 while [ "${#scan[@]}" -gt 0 ]; do
     next=()
@@ -244,23 +273,209 @@ while [ "${#scan[@]}" -gt 0 ]; do
     scan=(${next[@]+"${next[@]}"})
 done
 bad=0
-for n in "${need[@]}"; do
+for n in ${need[@]+"${need[@]}"}; do
     f="$C/scripts/$n"
     if [ ! -e "$f" ]; then echo "MISSING   ~/.config/scripts/$n"; bad=$((bad+1))
     elif [ -x "$SRC/scripts/$n" ] && [ ! -x "$f" ]; then echo "NOT EXEC  ~/.config/scripts/$n"; bad=$((bad+1)); fi
 done
-[ -d "$C/shell" ] && [ ! -d "$C/scripts/palettes" ] && { echo "MISSING   ~/.config/scripts/palettes/"; bad=$((bad+1)); }
-echo "${#need[@]} scripts needed, $bad problem(s)"
-[ "$bad" = 0 ]
+has shell && [ ! -d "$C/scripts/palettes" ] && { echo "MISSING   ~/.config/scripts/palettes/"; bad=$((bad+1)); }
+echo "scripts: ${#need[@]} needed, $bad problem(s)"
+
+# ── 2. packages ───────────────────────────────────────────────────────────
+AUR=" python-pywal python-pywalfox voxtype-bin bibata-cursor-theme "
+req=(); opt=()   # opt entries are "package|what it enables"
+qs_base="quickshell qt6-wayland qt5-wayland qt6-imageformats inotify-tools socat jq python libnotify python-pywal ttf-jetbrains-mono-nerd"
+if has shell; then
+    req+=($qs_base hyprland wl-clipboard fd fzf libqalculate poppler glib2 xdg-utils
+          xdg-user-dirs papirus-icon-theme pipewire pipewire-pulse wireplumber libpulse
+          networkmanager bluez bluez-utils upower brightnessctl hyprsunset kitty
+          desktop-file-utils polkit python-gobject)
+    opt+=("wiremix|audio panel's mixer button" "bluetui|right-click on Bluetooth"
+          "impala|right-click on Wi-Fi" "nwg-displays|Settings > displays row"
+          "cava|music visualiser" "grim|screenshots, OCR" "slurp|region select for screenshots, recording, OCR"
+          "hyprshot|screenshot keys and menu" "gpu-screen-recorder|screen recording" "ffmpeg|screen recording post-pass"
+          "tesseract|OCR" "tesseract-data-eng|OCR language data" "imagemagick|OCR preprocessing"
+          "hyprpicker|colour picker" "voxtype-bin|voice typing" "wtype|voice typing output"
+          "firewalld|Security > Firewall" "fprintd|Security > Fingerprints"
+          "flatpak|Install/Remove > Flatpak, system update" "nautilus|file manager the dock and file search open"
+          "fastfetch|System > About" "bat|System > About" "chromium|web apps"
+          "python-pywalfox|browser follows the palette" "ripgrep|agents panel's Codex collector")
+fi
+if has lockscreen; then
+    req+=($qs_base kbd hypridle)
+    opt+=("fprintd|fingerprint unlock")
+fi
+if has hypr/hyprland.lua; then
+    req+=(hyprland hypridle xdg-desktop-portal-hyprland socat libpulse wireplumber
+          brightnessctl kitty gnome-keyring polkit python-gobject lua54)
+    opt+=("bibata-cursor-theme|the cursor it sets (else the default cursor)"
+          "btop|F12" "nautilus|SUPER+E" "hyprpicker|colour picker bind")
+fi
+if has jarvis; then
+    req+=(python playerctl poppler imagemagick wl-clipboard grim slurp)
+    opt+=("man-db|EVE's docs tool")
+fi
+
+# power profiles are one-or-the-other, so they are never a plain "missing"
+if has shell && ! pacman -Q power-profiles-daemon >/dev/null 2>&1 && ! pacman -Q asusctl >/dev/null 2>&1; then
+    opt+=("power-profiles-daemon|power profiles (on an ASUS laptop use asusctl instead; never install both)")
+fi
+
+missreq=()
+if [ "${#req[@]}" -gt 0 ]; then
+    mapfile -t missreq < <(pacman -T $(printf '%s\n' "${req[@]}" | sort -u) 2>/dev/null)
+fi
+missopt=(); declare -A said
+for e in ${opt[@]+"${opt[@]}"}; do
+    p="${e%%|*}"; [ -n "${said[$p]:-}" ] && continue; said[$p]=1
+    pacman -T "$p" >/dev/null 2>&1 || missopt+=("$e")
+done
+has jarvis && ! command -v claude >/dev/null 2>&1 && echo "MISSING   the claude CLI (EVE): curl -fsSL https://claude.ai/install.sh | bash, then run claude to log in"
+
+if [ "${#missreq[@]}" -gt 0 ]; then
+    echo "REQUIRED packages not installed:"; printf '  %s\n' "${missreq[@]}"
+fi
+if [ "${#missopt[@]}" -gt 0 ]; then
+    echo "OPTIONAL packages not installed (the feature named does nothing without it):"
+    for e in "${missopt[@]}"; do printf '  %-22s %s\n' "${e%%|*}" "${e#*|}"; done
+fi
+repo=(); aur=()
+for e in ${missreq[@]+"${missreq[@]}"}; do
+    case "$AUR" in *" $e "*) aur+=("$e") ;; *) repo+=("$e") ;; esac
+done
+if [ "${#repo[@]}" -gt 0 ] || [ "${#aur[@]}" -gt 0 ]; then
+    echo "Give the user these to run (required only; add any optional ones they want):"
+    [ "${#repo[@]}" -gt 0 ] && echo "  sudo pacman -S --needed ${repo[*]}"
+    [ "${#aur[@]}" -gt 0 ]  && echo "  yay -S --needed ${aur[*]}      # AUR, any AUR helper"
+fi
+echo "packages: ${#missreq[@]} required and ${#missopt[@]} optional missing"
+[ "$bad" = 0 ] && [ "${#missreq[@]}" = 0 ]
 ```
 
 ```sh
 bash check-pieces.sh ~/src/hyprahaan
-# 48 scripts needed, 0 problem(s)
+# scripts: 48 needed, 0 problem(s)
+# REQUIRED packages not installed:
+#   kbd
+#   python-pywal
+# OPTIONAL packages not installed (the feature named does nothing without it):
+#   fprintd                Security > Fingerprints
+# Give the user these to run (required only; add any optional ones they want):
+#   sudo pacman -S --needed kbd
+#   yay -S --needed python-pywal      # AUR, any AUR helper
+# packages: 2 required and 1 optional missing
 ```
 
-It errs toward listing too much, because a comment that mentions a script counts as
-a reference. That is the safe direction: an extra script costs a few KB.
+Relay the package part to the user as described in
+[Packages](#packages-work-them-out-tell-the-user-never-install-them); don't
+run the commands yourself. The script part errs toward listing too much,
+because a comment that mentions a script counts as a reference. That is the
+safe direction: an extra script costs a few KB.
+
+### Packages: work them out, tell the user, never install them
+
+Every piece depends on packages, and so do the scripts it brings. A missing
+package fails the same way a missing script does: the button, keybind or panel
+does nothing and nobody is told. So for every piece you set up:
+
+1. Look up its packages in the tables below.
+2. Check which are missing: `pacman -T <the list>` prints only the ones not
+   installed. `check-pieces.sh` does this for every installed piece.
+3. **Tell the user**, before or alongside copying files, in this shape:
+
+   > These pieces need packages you don't have yet. I don't install software,
+   > so please run:
+   >
+   > `sudo pacman -S --needed socat kbd ...`
+   > `yay -S --needed python-pywal` (AUR; use your AUR helper)
+   >
+   > Without them: *(one line per package on what won't work)*. These optional
+   > ones add features if you want them: *(package: what it enables)*.
+
+4. After they say it's done, run `check-pieces.sh` again and confirm it exits 0.
+
+Required means the piece is broken or half-working without it. Optional means
+one named feature does nothing without it and everything else works. Mark AUR
+packages as AUR; they need an AUR helper, not `pacman`.
+
+**Shell and lock screen share a base.** Any Quickshell piece needs:
+
+| Package | Why |
+|---|---|
+| `quickshell`, `qt6-wayland`, `qt5-wayland`, `qt6-imageformats` | The runtime; `qt6-imageformats` decodes the webp wallpapers and icons |
+| `inotify-tools` | Live reload of colours, preferences, dock pins (`inotifywait`) |
+| `socat` | Every IPC socket: launcher, Alt-Tab, keybinds into the shell |
+| `jq`, `python` | Parsing in the scripts; the agent collectors and polkit agent are Python |
+| `libnotify` | `notify-send`, used by most scripts to report results |
+| `python-pywal` (AUR) | Colours: palettes, wallpapers, every themed surface |
+| `ttf-jetbrains-mono-nerd` | The UI font and its icon glyphs; the rest of `install/packages/30-fonts.txt` is optional |
+
+**`shell/`, required on top of the base:**
+
+| Package | Why |
+|---|---|
+| `hyprland` | The shell uses Hyprland's IPC for workspaces, windows and Alt-Tab |
+| `wl-clipboard` | Clipboard history, emoji and EVE copy (`wl-copy`, `wl-paste`) |
+| `fd`, `fzf` | File search and fuzzy ranking in the launcher |
+| `libqalculate` | The launcher's calculator (`qalc`) |
+| `poppler` | PDF previews in file search |
+| `glib2`, `xdg-utils`, `xdg-user-dirs`, `desktop-file-utils` | Launching apps and files, the Downloads drawer, `.desktop` caches |
+| `papirus-icon-theme` | Dock and launcher icons |
+| `pipewire`, `pipewire-pulse`, `wireplumber`, `libpulse` | Audio panel, volume OSD (`pactl`, `wpctl`) |
+| `networkmanager` | Wi-Fi panel (`nmcli`) |
+| `bluez`, `bluez-utils` | Bluetooth panel (`bluetoothctl`) |
+| `upower` | Battery panel |
+| `brightnessctl` | Brightness OSD, keyboard backlight |
+| `hyprsunset` | Night light in the display panel |
+| `kitty` | The terminal the scripts and settings menu open |
+| `polkit`, `python-gobject` | `scripts/polkit-agent.py`, which routes password prompts into the shell's own box |
+
+**`shell/`, optional (feature → package):**
+
+| Feature | Package |
+|---|---|
+| Power profiles (Saver/Balanced/Perf) | `power-profiles-daemon`, **or** `asusctl` on ASUS laptops. Never both: they fight over the same platform profile |
+| Screenshots | `grim`, `slurp`, `hyprshot` |
+| Screen recording | `gpu-screen-recorder`, `ffmpeg`, `slurp` |
+| OCR | `tesseract`, `tesseract-data-eng`, `imagemagick`, `grim`, `slurp` |
+| Colour picker | `hyprpicker` |
+| Voice typing | `voxtype-bin` (AUR), `wtype` |
+| Security › Firewall | `firewalld` |
+| Security › Fingerprints | `fprintd` |
+| Install/Remove pages, system update | an AUR helper (`yay`), `flatpak` for the Flatpak rows |
+| Panel side-buttons | `wiremix` (audio mixer), `bluetui` (Bluetooth), `impala` (Wi-Fi), `nwg-displays` (Settings › displays) |
+| Music visualiser | `cava` |
+| System › About | `fastfetch`, `bat` |
+| Web apps | `chromium` |
+| Browser follows the palette | `python-pywalfox` (AUR) |
+| Agents panel | The agent's own CLI (`claude`, `codex`); `ripgrep` for the Codex collector |
+| Opening folders | `nautilus` |
+| VM helpers (`vm-create.sh`, `vm-tune.sh`) | `libvirt`, `virt-install` |
+
+**`lockscreen/`**, on top of the base: `kbd` (required: it ships
+`/etc/pam.d/vlock`, the PAM service the password box authenticates against;
+without it no password unlocks), `hypridle` (required for idle and suspend
+locking). Optional: `fprintd` for fingerprint unlock.
+
+**`hypr/hyprland.lua`**: `hyprland`, `hypridle`, `xdg-desktop-portal-hyprland`,
+`socat`, `libpulse` + `wireplumber` (volume keys), `brightnessctl`
+(brightness keys), `kitty` (`$TERMINAL`), `gnome-keyring` (the Secret
+portal), `polkit` + `python-gobject` (the autostarted polkit agent), `lua54`
+(the offline parse check). Optional: `bibata-cursor-theme` (AUR; the cursor
+it sets), `btop` (F12), `nautilus` (SUPER+E), and the screenshot, recording
+and OCR packages above for those binds.
+
+**`jarvis/` (EVE)**: `python`, `playerctl` (music), `poppler`,
+`imagemagick`, `wl-clipboard`, `grim`, `slurp`, plus the **Claude Code CLI**,
+which is not a pacman package. Give the user the official installer command
+(`curl -fsSL https://claude.ai/install.sh | bash`) and tell them to run
+`claude` once to log in. Optional: `man-db` for EVE's docs tool.
+
+**Single app configs** (Recipe F) need only the app itself.
+
+The manifests in `install/packages/*.txt` are the full source: one package per
+line, each with a comment naming what uses it. When this file and a manifest
+disagree, the manifest is newer.
 
 ### How the pieces depend on each other
 
@@ -292,20 +507,12 @@ absent script silently does nothing.
 
 The most common ask. Needs Hyprland 0.57+ and Quickshell 0.3.
 
-1. **Packages** (the subset of `install/packages/10-core.txt` the shell uses):
-
-   ```sh
-   sudo pacman -S --needed quickshell qt6-wayland qt5-wayland qt6-imageformats \
-     socat jq python inotify-tools wl-clipboard fd fzf libqalculate poppler \
-     libnotify glib2 papirus-icon-theme pipewire wireplumber libpulse \
-     networkmanager bluez bluez-utils upower brightnessctl playerctl \
-     grim slurp hyprsunset
-   yay -S python-pywal        # AUR, not in the repos
-   ```
-
-   Fonts are in `install/packages/30-fonts.txt`; without them text falls back
-   to whatever fontconfig picks. Each line in the manifests has a comment
-   naming what uses it, so read them to trim further.
+1. **Packages: give the user the list.** Check the base and `shell/` tables in
+   [Packages](#packages-work-them-out-tell-the-user-never-install-them) with
+   `pacman -T`, and hand the user the commands for what is missing. Ask which
+   optional features they want and add those packages. Don't install
+   anything yourself. Copying files (step 2) can go ahead while they do it,
+   but don't start the shell until the required ones are in.
 
 2. **Copy** the shell, and the whole `scripts/` directory with it (see
    [The scripts come with every piece](#the-scripts-come-with-every-piece-do-not-skip-this)):
@@ -366,9 +573,14 @@ silently does nothing.
 
 ### Recipe B: the lock screen only
 
+Tell the user to install the base packages plus `kbd` and `hypridle`, and
+`fprintd` if they want fingerprint unlock (see
+[Packages](#packages-work-them-out-tell-the-user-never-install-them)). `kbd`
+is not optional: it ships `/etc/pam.d/vlock`, which the password box
+authenticates against, and without it **no password unlocks the screen**.
+Don't let them bind the lock key until it is installed. Then:
+
 ```sh
-sudo pacman -S --needed quickshell kbd hypridle     # kbd ships /etc/pam.d/vlock, which the password box authenticates against
-sudo pacman -S --needed fprintd                     # optional: fingerprint unlock
 cp -a ~/src/hyprahaan/lockscreen ~/.config/lockscreen && chmod +x ~/.config/lockscreen/*.sh
 ```
 
@@ -400,7 +612,9 @@ is a symlink to the original machine's home and `hyprpaper.conf` is dormant.
 Recreate the colour link instead:
 `ln -sfn ~/.cache/wal/colors-hyprland.lua ~/.config/hypr/colors-hyprland.lua`.
 
-Install `scripts/` with it (see
+Give the user the `hypr/hyprland.lua` package list (see
+[Packages](#packages-work-them-out-tell-the-user-never-install-them)) and
+install `scripts/` with it (see
 [The scripts come with every piece](#the-scripts-come-with-every-piece-do-not-skip-this)).
 `hyprland.lua` reads `ui.conf`, `window.conf` and `keybinds.conf` from there,
 autostarts `polkit-agent.py`, `battery_notify.sh`, `micmute-led.sh` and
@@ -448,8 +662,12 @@ first. Then:
 
 ```sh
 cp -a ~/src/hyprahaan/jarvis ~/.config/jarvis && mkdir -p ~/EVE
-curl -fsSL https://claude.ai/install.sh | bash      # Claude Code CLI, or their preferred install method; then run `claude` once to log in
 ```
+
+Tell the user to install the `jarvis/` packages and the Claude Code CLI
+themselves (`curl -fsSL https://claude.ai/install.sh | bash`, or their
+preferred method), then run `claude` once to log in. EVE says
+`Not logged in` until they do.
 
 Binds: `SUPER+SPACE` → `qs -p ~/.config/shell ipc call jarvis fresh`; see
 `hypr/hyprland.lua` for the rest (`open`, `voice`, `peek`, `selection`).
@@ -511,6 +729,10 @@ at the line it protects.
   key combos power the machine off. Test binds on ordinary combos.
 - **`pkill -f` / `pgrep -f` match their own command line** when run inline
   from a shell. Match the process name or a recorded pid.
+- **Never install packages.** Work out what is needed, check with `pacman -T`,
+  and give the user the commands and the reason for each. This covers
+  `pacman`, AUR helpers, `flatpak`, `pip`, language installers, the Claude Code
+  installer, and running `bootstrap.sh`/`install.sh` for real.
 - **Every piece brings `scripts/`.** Never install `shell/`, `lockscreen/`,
   `hypr/` or `jarvis/` without the whole `scripts/` directory, executable,
   and run `check-pieces.sh` before reporting the job done (see Path 2).
