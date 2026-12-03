@@ -71,8 +71,12 @@ Scope {
         // TodoState.remove, so a timed task's reminder goes with it, the
         // same as the row's own delete.
         function items(): string {
+            // at (when it was written) and doneAt since 2026-11-15: EVE's
+            // agenda now lists one day by CalendarState.taskDay's rule, and a
+            // task with no due date is on the day it was written.
             return JSON.stringify(TodoState.items.map(x => ({ id: x.id, text: x.text, done: x.done, due: x.due,
-                timed: x.timed, urgent: x.urgent, important: x.important, rid: x.rid })))
+                timed: x.timed, urgent: x.urgent, important: x.important, rid: x.rid,
+                at: x.at, doneAt: x.doneAt })))
         }
         // fields: JSON of any of text, urgent, important, due (epoch ms, 0 =
         // none), timed. The broker resolves dates; this only applies them.

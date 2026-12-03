@@ -592,8 +592,13 @@ Scope {
                             anchors.verticalCenter: parent.verticalCenter
                             visible: !trow.chipsShown
                             // A reminder that has gone off says so, as its
-                            // row in the reminders list does.
-                            text: !trow.modelData.timed ? ""
+                            // row in the reminders list does. A task carried
+                            // onto today from an earlier day says which day
+                            // (CalendarState.carriedOnto); its old time, if
+                            // it had one, belonged to that day.
+                            text: trow.modelData.carried
+                                  ? "from " + Qt.formatDate(new Date(trow.modelData.from + "T00:00:00"), "ddd d MMM")
+                                : !trow.modelData.timed ? ""
                                 : Qt.formatDateTime(new Date(trow.modelData.due), "hh:mm AP")
                                   + (trow.rem && trow.modelData.fired ? "  ·  due" : "")
                             font.family: Theme.font

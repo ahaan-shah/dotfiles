@@ -288,14 +288,96 @@ end
 -- against upstream's example/hyprland.lua. That is deliberately NOT this
 -- laptop's 2880x1620@120: a config that cannot find its profile must still
 -- light up an unknown panel.
-hl.monitor({
-    output   = hw.PRIMARY_MONITOR  or "",
-    mode     = hw.MONITOR_MODE     or "preferred",
-    position = hw.MONITOR_POSITION or "auto",
-    scale    = num_or_string(hw.MONITOR_SCALE, "auto"),
-})
+--
+-- Settings > Setup > Monitors writes scripts/monitors.conf (scripts/monitors.py
+-- is its only writer; its header has the format and the reasoning). One
+-- MON_<n>_* block per monitor the menu has touched, matched by EDID
+-- description ("desc:...") so an external screen keeps its settings on any
+-- port. A record covering PRIMARY_MONITOR REPLACES hardware.env's rule rather
+-- than stacking a second rule on the same screen, so which of two matching
+-- rules Hyprland prefers never has to be known. Monitors with no record get
+-- hardware.env's rule (the primary) or Hyprland's own default (everything
+-- else) — exactly what this block did before the store existed.
+--
+-- Until 2026-11-18 the menu row launched nwg-displays, whose monitors.lua was
+-- never required here, so nothing it set survived a reload.
+local mons = read_env_file("monitors.conf")
+
+-- The store holds decimals; Hyprland wants a scale that divides the mode into
+-- whole logical pixels, and 4/3 written as 1.3333 is 0.05 px short on a
+-- 2880-wide panel (a toast, then a snap). The 1/120 grid is the fractional-
+-- scale protocol's unit and the one monitors.py and the display panel use.
+local function snap_scale(v)
+    local s = tonumber(v)
+    if not s or s <= 0 then return "auto" end
+    local n = math.floor(s * 120 + 0.5)
+    if math.abs(s * 120 - n) < 0.05 then return n / 120 end
+    return s
+end
+
+local primaryRecorded, primaryScale = false, nil
+local monRules = {}
+for i = 1, 32 do
+    local p = "MON_" .. i .. "_"
+    local match = mons[p .. "MATCH"]
+    if not match then break end
+    local spec
+    if mons[p .. "DISABLED"] == "1" then
+        spec = { output = match, disabled = true }
+    else
+        spec = {
+            output    = match,
+            mode      = mons[p .. "MODE"] or "preferred",
+            position  = mons[p .. "POSITION"] or "auto",
+            scale     = snap_scale(mons[p .. "SCALE"]),
+            transform = tonumber(mons[p .. "TRANSFORM"] or "") or 0,
+            vrr       = tonumber(mons[p .. "VRR"] or "") or 0,
+        }
+        if mons[p .. "MIRROR"] then spec.mirror = mons[p .. "MIRROR"] end
+    end
+    monRules[#monRules + 1] = spec
+    if hw.PRIMARY_MONITOR and mons[p .. "NAME"] == hw.PRIMARY_MONITOR then
+        primaryRecorded = true
+        if mons[p .. "DISABLED"] ~= "1" then primaryScale = tonumber(mons[p .. "SCALE"] or "") end
+    end
+end
+
+if not primaryRecorded then
+    hl.monitor({
+        output   = hw.PRIMARY_MONITOR  or "",
+        mode     = hw.MONITOR_MODE     or "preferred",
+        position = hw.MONITOR_POSITION or "auto",
+        scale    = num_or_string(hw.MONITOR_SCALE, "auto"),
+    })
+end
+-- pcall each: a store edited by hand into something hl.monitor rejects must
+-- cost that one screen its settings, not abort the parse and every bind
+-- after this line (the parse cliff).
+for _, spec in ipairs(monRules) do pcall(hl.monitor, spec) end
 -- Original (commented out):
 -- hl.monitor({ output = "HDMI-A-1", mode = "1920x1080@60", position = "0x0", scale = 1 })
+
+-- No automatic HDR switch on fullscreen. render:cm_auto_hdr defaults to 1
+-- ("hdr"): when a fullscreen client tags its surface HDR through the
+-- colour-management protocol -- Chromium does for YouTube -- Hyprland flips
+-- eDP-1 into HDR/BT.2020. Seen 2026-11-14, after hyprland 0.56.2 -> 0.57.1
+-- (2026-11-06), on every fullscreen:
+--   * a full modeset ("drm: Modesetting eDP-1" in the log) = the screen
+--     going black for about a second, both entering and leaving;
+--   * the panel driven by PQ luminance instead of the backlight, so the
+--     brightness set with the keys/OSD stops applying;
+--   * the red "Monitor eDP-1: wide color gamut is enabled but the display is
+--     not in 10-bit mode" banner, since the format stays XRGB8888 (no
+--     bitdepth = 10 on the monitor rule).
+-- The panel's EDID does advertise HDR (hyprctl monitors: hdr: yes), but this
+-- desktop's brightness is the backlight and it runs 8-bit; a blackout and
+-- lost brightness on every fullscreen is not worth HDR video. 0 = never switch. SDR colour
+-- management (render:cm_enabled) is untouched.
+hl.config({
+    render = {
+        cm_auto_hdr = 0,
+    },
+})
 
 
 ------------------------------------------------------------------
@@ -325,8 +407,10 @@ hl.env("BROWSER", ui.DEFAULT_BROWSER or "zen-browser")
 -- toolkit-specific scale
 -- GDK_SCALE only accepts an INTEGER. Setting it to 2 on a 1x display makes
 -- every GTK app twice the size it should be, so it is set only when the
--- monitor scale is a whole number above 1.
-local _gdkScale = tonumber(hw.MONITOR_SCALE or "")
+-- monitor scale is a whole number above 1. The primary's record in
+-- monitors.conf wins over hardware.env, as it does for the monitor rule above:
+-- setting 1.5 in the menu must not leave GTK apps drawn at 2.
+local _gdkScale = primaryScale or tonumber(hw.MONITOR_SCALE or "")
 if _gdkScale and _gdkScale > 1 and _gdkScale == math.floor(_gdkScale) then
     hl.env("GDK_SCALE", tostring(math.floor(_gdkScale)))
 end
@@ -479,6 +563,11 @@ hl.config({
     -- Ignored outside the scrolling layout.
     scrolling = {
         follow_min_visible = 0,
+        -- SUPER+SHIFT+Left/Right (swapcol) stop at the ends. The default,
+        -- true, swaps the last column with the FIRST on one more Right
+        -- (std::swap of the two, ScrollingAlgorithm.cpp), so a window would
+        -- jump across the whole strip.
+        wrap_swapcol = false,
     },
 
     misc = {
@@ -630,16 +719,14 @@ hl.bind("ALT + S", hl.dsp.exec_cmd("echo \"open:default\" | socat - UNIX-CONNECT
 -- desc: Opens file search
 hl.bind("ALT + F", hl.dsp.exec_cmd("echo \"open:filesearch\" | socat - UNIX-CONNECT:/tmp/finder.sock"))
 -- EVE (shell/Jarvis.qml), Claude in a pill (since 2026-10-20; it was a local
--- planner before). SUPER+SPACE starts a new conversation and SUPER+ALT+SPACE
--- carries on the current one — swapped the same day, Ahaan: "I like super
--- space for new chats". The ALT bind took its key from voice input, which is
--- on SUPER+A since 2026-11-05 (below). Down in the pill lists the
--- conversations to switch between. While she is busy the pill still opens,
+-- planner before). SUPER+SPACE starts a new conversation; there is no bind
+-- for carrying on the current one (SUPER+ALT+SPACE was removed 2026-11-13,
+-- Ahaan: "redundant and confusing"). Down in the pill lists the
+-- conversations to switch between, or a reply left on the bar's orb can be
+-- reopened with a click. While she is busy the pill still opens,
 -- and what is sent waits its turn.
 -- desc: Asks EVE (Claude), new conversation
 hl.bind(mainMod .. " + SPACE", hl.dsp.exec_cmd("qs -p ~/.config/shell ipc call jarvis fresh"))
--- desc: Asks EVE (Claude), same conversation
-hl.bind(mainMod .. " + ALT + SPACE", hl.dsp.exec_cmd("qs -p ~/.config/shell ipc call jarvis open"))
 -- Talk to EVE: the same pill in a new conversation, with voxtype listening and
 -- typing into it. Enter stops and sends; SUPER+A again stops, so the words can
 -- be read and edited first; Esc drops the lot (2026-11-05, Ahaan: "directly
@@ -697,6 +784,41 @@ end)
 hl.bind("SUPER + Down", function()
     hl.dispatch(hl.dsp.focus({ direction = "down" }))
     hl.dispatch(hl.dsp.window.bring_to_top())
+end)
+
+-- Reorder windows in the scrolling layout from the keyboard (2026-11-15,
+-- Ahaan: "as of now i have to pick them up with the mouse and move them").
+--
+-- Left/Right swap the focused COLUMN with its neighbour: the layout's
+-- `swapcol`. Not hl.dsp.window.move({ direction }), which in scrolling
+-- (ScrollingAlgorithm.cpp moveTargetTo) drops the window INTO the
+-- neighbouring column as a stack — a merge, not a reorder. Up/Down do use
+-- window.move: inside a stacked column it swaps the window with the one
+-- above or below, and with one window it does nothing.
+--
+-- Scrolling only. The mode changes live (window-rules.sh), so it is read
+-- at press time, not from winMode, which is read once at parse.
+-- hl.get_config takes "general:layout" and returns the string (probed live
+-- 2026-11-15). In dwindle or floating these keys do nothing.
+local function in_scrolling()
+    local ok, layout = pcall(hl.get_config, "general:layout")
+    return ok and layout == "scrolling"
+end
+-- desc: Scrolling: swaps the window's column with the one on its left
+hl.bind("SUPER + SHIFT + Left", function()
+    if in_scrolling() then hl.dispatch(hl.dsp.layout("swapcol l")) end
+end)
+-- desc: Scrolling: swaps the window's column with the one on its right
+hl.bind("SUPER + SHIFT + Right", function()
+    if in_scrolling() then hl.dispatch(hl.dsp.layout("swapcol r")) end
+end)
+-- desc: Scrolling: moves the window up within its column
+hl.bind("SUPER + SHIFT + Up", function()
+    if in_scrolling() then hl.dispatch(hl.dsp.window.move({ direction = "up" })) end
+end)
+-- desc: Scrolling: moves the window down within its column
+hl.bind("SUPER + SHIFT + Down", function()
+    if in_scrolling() then hl.dispatch(hl.dsp.window.move({ direction = "down" })) end
 end)
 
 -- Switch / move-to workspaces with mainMod + [0-9].
@@ -1229,7 +1351,7 @@ hl.window_rule({
 hl.window_rule({
     name   = "settings-tools-float",
     match  = { class = "^(kitty)$",
-               title = "^(pkg-install|pkg-aur-install|pkg-remove|system-update|webapp-install|webapp-remove)$" },
+               title = "^(pkg-install|pkg-aur-install|pkg-remove|flatpak-install|flatpak-remove|system-update|webapp-install|webapp-remove)$" },
     center = true,
     size   = {"(monitor_w*0.72)", "(monitor_h*0.75)"},
 })
@@ -1368,26 +1490,30 @@ hl.window_rule({
 -- class matches both "Spotify" (old XWayland WM_CLASS) and "spotify" (native
 -- Wayland app-id, used since ~/.config/spotify-flags.conf added
 -- --ozone-platform=wayland to fix a blurry cursor over the XWayland surface)
+--
+-- No `float = true` in these three (removed 2026-11-21). They carried it from
+-- before the window modes existed, when everything floated anyway, so it was
+-- redundant then; once tiling/scrolling switch global-float off it became the
+-- one thing still floating these players -- Spotsie opened floating in the
+-- scrolling layout. Floating now comes from global-float like every other app,
+-- so these follow the window mode; size/move apply only while floating.
 hl.window_rule({
     name  = "spotify-float",
     match = { class = "^([Ss]potify)$" },
     size  = {"(monitor_w*0.833)", "(monitor_h*0.827)"},
     move  = {"(monitor_w*0.007)", "(monitor_h*0.093)"},
-    float = true,
 })
 hl.window_rule({
     name  = "spotifast-float",
     match = { class = "^(spotifast)$" },
     size  = {"(monitor_w*0.833)", "(monitor_h*0.827)"},
     move  = {"(monitor_w*0.007)", "(monitor_h*0.093)"},
-    float = true,
 })
 hl.window_rule({
     name  = "spotsie-float",
     match = { class = "^(spotsie)$" },
     size  = {"(monitor_w*0.833)", "(monitor_h*0.827)"},
     move  = {"(monitor_w*0.007)", "(monitor_h*0.093)"},
-    float = true,
 })
 
 -- Codium
@@ -1428,6 +1554,11 @@ hl.window_rule({
     match = { class = "^(chrome-web.whatsapp.com__-Default)$" },
     size  = {"(monitor_w*0.833)", "(monitor_h*0.827)"},
     move  = {"(monitor_w*0.004)", "(monitor_h*0.093)"},
+    -- Keep frame callbacks coming while the window's workspace is hidden.
+    -- Without them Chromium marks the page occluded/hidden and the outgoing
+    -- camera feed of a video call freezes the moment you switch workspace.
+    -- Capped by misc:render_unfocused_fps (15) while off-screen.
+    render_unfocused = true,
 })
 
 -- Chatgpt

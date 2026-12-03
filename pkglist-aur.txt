@@ -1,6 +1,5 @@
 bibata-cursor-theme
 brave-bin
-cliamp
 clock-tui
 filefinder
 freesurfer-bin
@@ -10,6 +9,7 @@ nomacs
 python-pywal
 python-pywalfox
 rstudio-desktop-bin
+t3code-bin
 voxtype-bin
 vscodium-bin
 yay

@@ -269,11 +269,11 @@ def hidden_off(p):
     return any(x.startswith(".") for x in parts)
 
 
-def readable_text(p, limit=200_000):
+def readable_text(p, limit=200_000, pages=60):
     """text_of plus the content rules: a private key refuses the read, any
     other secret-looking value is redacted. -> (text, None, n) or
     (None, why, 0)."""
-    t, why = text_of(p, limit)
+    t, why = text_of(p, limit, pages)
     if t is None:
         return None, why, 0
     if has_private_key(t):
@@ -282,16 +282,21 @@ def readable_text(p, limit=200_000):
     return t, None, n
 
 
-def text_of(p, limit=200_000):
-    """The readable text of a file, or (None, why). PDFs through pdftotext."""
+def text_of(p, limit=200_000, pages=60):
+    """The readable text of a file, or (None, why). PDFs through pdftotext,
+    pages separated by form feeds (broker's read_file pages on them).
+    `pages` caps a PDF: 60 suits a preview or an attachment, read_file
+    passes far more (2026-11-21: a 116-page notes PDF was read as its first
+    60 pages and nothing said so)."""
     try:
         size = p.stat().st_size
     except OSError as e:
         return None, str(e)
     if p.suffix.lower() == ".pdf":
         try:
-            out = subprocess.run(["pdftotext", "-layout", "-l", "60", str(p), "-"],
-                                 capture_output=True, text=True, timeout=30).stdout
+            # 116 pages took 0.6 s; the timeout is for a scanned monster.
+            out = subprocess.run(["pdftotext", "-layout", "-l", str(pages), str(p), "-"],
+                                 capture_output=True, text=True, timeout=60).stdout
         except (OSError, subprocess.TimeoutExpired):
             return None, "pdftotext is not available"
         return out[:limit], None

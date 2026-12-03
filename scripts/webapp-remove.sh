@@ -35,6 +35,27 @@ fzf_colors+=",border:$color8,list-border:$color8,input-border:$color8,preview-bo
 fzf_colors+=",label:$color4,list-label:$color4,preview-label:$color4,input-label:$color4"
 fzf_colors+=",scrollbar:$color8,preview-scrollbar:$color8,separator:$color8"
 
+# The closing screen matches webapp-install.sh's form (2026-11-25): same margin,
+# marks and palette slot, and the cursor hidden while it waits for a key.
+if [ -t 1 ]; then
+    BOLD=$'\e[1m'; RESET=$'\e[0m'; DIM=$'\e[2m'; ACC=$'\e[32m'
+else
+    BOLD=""; RESET=""; DIM=""; ACC=""
+fi
+
+header() {
+    if [ -t 1 ]; then printf '\e[2J\e[H'; fi
+    printf '\n  %s%s󰖟  Remove a web app%s\n\n' "$BOLD" "$ACC" "$RESET"
+}
+
+wait_key() {
+    [ -t 0 ] || return 0
+    printf '\n  %spress any key to close%s' "$DIM" "$RESET"
+    if [ -t 1 ]; then printf '\e[?25l'; trap 'printf "\e[?25h"' EXIT; fi
+    read -rsn1 _ || true
+    echo
+}
+
 # name<TAB>path, so fzf shows the launcher name and hands back the file.
 # `grep -l ... | while read` rather than a glob loop so a directory with no web
 # apps in it produces no rows instead of one row reading "*.desktop".
@@ -47,7 +68,7 @@ for f in "$APPDIR"/*.desktop; do
     listing+="$name	$f"$'\n'
 done
 
-[ -n "$listing" ] || { echo "No web apps installed."; printf '\nPress any key to close… '; read -rsn1 _ || true; exit 0; }
+[ -n "$listing" ] || { header; printf '  %s◇ No web apps installed%s\n' "$DIM" "$RESET"; wait_key; exit 0; }
 
 fzf_args=(
   --multi
@@ -63,6 +84,9 @@ fzf_args=(
 selected="$(printf '%s' "$listing" | fzf "${fzf_args[@]}")" || true
 [ -n "$selected" ] || exit 0
 
+header
+printf '  %s◆ %sRemoved%s\n' "$ACC" "$BOLD" "$RESET"
+
 while IFS=$'\t' read -r name path; do
     [ -n "$path" ] || continue
     # The icon is deleted only when it lives in the webapps icon dir, i.e. only
@@ -72,14 +96,13 @@ while IFS=$'\t' read -r name path; do
     icon="$(sed -n 's/^Icon=//p' "$path" | head -1)"
     rm -f "$path"
     case "$icon" in
-        "$ICONDIR"/*) rm -f "$icon"; echo "removed $name (entry + icon)" ;;
-        *)            echo "removed $name (entry; icon left alone)" ;;
+        "$ICONDIR"/*) rm -f "$icon"; what="entry and icon" ;;
+        *)            what="entry; icon kept" ;;
     esac
+    printf '  %s│%s %s %s· %s%s\n' "$DIM" "$RESET" "$name" "$DIM" "$what" "$RESET"
 done <<<"$selected"
 
 command -v update-desktop-database >/dev/null &&
     update-desktop-database "$APPDIR" 2>/dev/null || true
 
-printf '\nPress any key to close… '
-read -rsn1 _ || true
-echo
+wait_key

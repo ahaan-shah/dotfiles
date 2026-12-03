@@ -1,5 +1,4 @@
 7zip
-apostrophe
 arch-wiki-docs
 asusctl
 base
@@ -42,15 +41,10 @@ ggml-vulkan
 git
 github-cli
 gitleaks
-gnome-calculator
-gnome-calendar
-gnome-clocks
 gnome-disk-utility
 gnome-keyring
-gnome-text-editor
 go
 gpu-screen-recorder
-gradia
 greetd
 greetd-tuigreet
 gst-libav
@@ -112,7 +106,6 @@ obsidian-icon-theme
 otf-codenewroman-nerd
 otf-font-awesome
 otf-monaspace-nerd
-papers
 papirus-icon-theme
 pipewire
 pipewire-alsa
@@ -162,6 +155,9 @@ virt-viewer
 virtiofsd
 vulkan-intel
 vulkan-tools
+wayvnc
+webkit2gtk-4.1
+webkitgtk-6.0
 wget
 which
 wiremix

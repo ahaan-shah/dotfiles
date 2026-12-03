@@ -51,6 +51,9 @@ Item {
         onDropped: drop => { JarvisState.dragOver = false; card.dropped(drop) }
     }
     signal dropped(var drop)
+    // The card is about to change size on its own (the prompt opening):
+    // Bar.qml lets the island glide to it instead of snapping.
+    signal glide()
 
     // ── copying ─────────────────────────────────────────────────────────
     // The reply's prose and code are read-only TextEdits, so a drag selects
@@ -90,7 +93,10 @@ Item {
         return true
     }
     // A new reply (or a new card) starts with nothing selected.
-    onRChanged: if (selBlock) { selBlock = null; JarvisState.selection = "" }
+    onRChanged: {
+        if (selBlock) { selBlock = null; JarvisState.selection = "" }
+        asked.open = false          // each reply starts with its prompt folded
+    }
 
     Column {
         id: col
@@ -121,37 +127,101 @@ Item {
         // block's strip has one for its code (Ahaan, 2026-11-03: "allow me
         // to copy text from eve's response"). Not while it streams: half an
         // answer on the clipboard is a trap.
+        // A small row above it: "‹ 2/5 ›" (where Left/Right in the reply box
+        // has got to, only with more than one reply) and "copy" at the right
+        // (Ahaan, 2026-11-13: "a little above the prompt text line"). The
+        // prompt is one line, elided; the › before it opens it to its full
+        // length and back, for a long one. Opening grows the card, which
+        // glides (`glide`) so the reply box on the other surface follows.
         Item {
             id: asked
             readonly property bool hasQuery: card.kind === "reply" && (!!card.r.query || !!(card.r.attached && card.r.attached.length))
             readonly property bool canCopy: card.kind === "reply" && !card.r.streaming && !!card.r.body
+            readonly property bool multi: canCopy && JarvisState.replies.length > 1
+            property bool open: false
             visible: hasQuery || canCopy
             width: parent.width
-            height: askedText.implicitHeight
-            Text {
-                id: askedText
-                visible: asked.hasQuery
-                width: parent.width - (copyAll.visible ? copyAll.width + 12 : 0)
-                // Files sent with it follow the words, after a paperclip.
-                text: card.r ? "›  " + (card.r.query || "")
-                             + (card.r.attached && card.r.attached.length ? "   󰏢 " + card.r.attached.join(", ") : "") : ""
-                elide: Text.ElideRight
-                maximumLineCount: 1
-                font.family: Theme.font
-                font.pixelSize: Theme.fsSub + 1
-                color: Theme.dimmer
-            }
-            Text {
-                id: copyAll
+            height: (meta.visible ? meta.height + 3 : 0) + (hasQuery ? promptRow.height : 0)
+            Item {
+                id: meta
                 visible: asked.canCopy
-                anchors.right: parent.right
-                anchors.verticalCenter: parent.verticalCenter
-                text: card.copiedAll ? "󰄬  copied" : "󰆏  copy"
-                font.family: Theme.font
-                font.pixelSize: Theme.fsSub
-                color: copyAllHov.hovered || card.copiedAll ? Theme.text : Theme.dimmer
-                HoverHandler { id: copyAllHov; cursorShape: Qt.PointingHandCursor }
-                TapHandler { onTapped: card.copy(card.r.body, true) }
+                width: parent.width
+                height: copyAll.implicitHeight
+                // ‹ 2/5 ›: the arrows are clickable, the same as Left / Right in
+                // the reply box; one at an end of the list is dimmer and does
+                // nothing.
+                Row {
+                    id: pos
+                    visible: asked.multi
+                    anchors.right: copyAll.left
+                    anchors.rightMargin: 14
+                    anchors.verticalCenter: parent.verticalCenter
+                    spacing: 6
+                    Text {
+                        text: "‹"
+                        font.family: Theme.font; font.pixelSize: Theme.fsSub + 2
+                        color: prevHov.hovered && JarvisState.viewing > 0 ? Theme.text : Theme.dimmer
+                        opacity: JarvisState.viewing > 0 ? 1 : 0.5
+                        HoverHandler { id: prevHov; cursorShape: JarvisState.viewing > 0 ? Qt.PointingHandCursor : Qt.ArrowCursor }
+                        TapHandler { onTapped: JarvisState.browse(-1) }
+                    }
+                    Text {
+                        text: (JarvisState.viewing + 1) + "/" + JarvisState.replies.length
+                        font.family: Theme.font; font.pixelSize: Theme.fsSub
+                        color: Theme.dimmer
+                    }
+                    Text {
+                        text: "›"
+                        font.family: Theme.font; font.pixelSize: Theme.fsSub + 2
+                        color: nextHov.hovered && JarvisState.viewing < JarvisState.replies.length - 1 ? Theme.text : Theme.dimmer
+                        opacity: JarvisState.viewing < JarvisState.replies.length - 1 ? 1 : 0.5
+                        HoverHandler { id: nextHov; cursorShape: JarvisState.viewing < JarvisState.replies.length - 1 ? Qt.PointingHandCursor : Qt.ArrowCursor }
+                        TapHandler { onTapped: JarvisState.browse(1) }
+                    }
+                }
+                Text {
+                    id: copyAll
+                    anchors.right: parent.right
+                    anchors.verticalCenter: parent.verticalCenter
+                    text: card.copiedAll ? "󰄬  copied" : "󰆏  copy"
+                    font.family: Theme.font
+                    font.pixelSize: Theme.fsSub
+                    color: copyAllHov.hovered || card.copiedAll ? Theme.text : Theme.dimmer
+                    HoverHandler { id: copyAllHov; cursorShape: Qt.PointingHandCursor }
+                    TapHandler { onTapped: card.copy(card.r.body, true) }
+                }
+            }
+            Item {
+                id: promptRow
+                visible: asked.hasQuery
+                y: meta.visible ? meta.height + 3 : 0
+                width: parent.width
+                height: Math.max(chev.implicitHeight, askedText.implicitHeight)
+                Text {
+                    id: chev
+                    // The click target is wider than the glyph.
+                    width: 22
+                    text: asked.open ? "⌄" : "›"
+                    font.family: Theme.font
+                    font.pixelSize: Theme.fsSub + 1
+                    color: chevHov.hovered ? Theme.text : Theme.alpha(Theme.text, 0.7)
+                    HoverHandler { id: chevHov; cursorShape: Qt.PointingHandCursor }
+                    TapHandler { onTapped: { card.glide(); asked.open = !asked.open } }
+                }
+                Text {
+                    id: askedText
+                    x: chev.width
+                    width: parent.width - x
+                    // Files sent with it follow the words, after a paperclip.
+                    text: card.r ? (card.r.query || "")
+                                 + (card.r.attached && card.r.attached.length ? "   󰏢 " + card.r.attached.join(", ") : "") : ""
+                    wrapMode: asked.open ? Text.Wrap : Text.NoWrap
+                    elide: asked.open ? Text.ElideNone : Text.ElideRight
+                    maximumLineCount: asked.open ? 1000 : 1
+                    font.family: Theme.font
+                    font.pixelSize: Theme.fsSub + 1
+                    color: Theme.alpha(Theme.text, 0.7)   // brighter than the meta row: the prompt is content
+                }
             }
         }
         Flickable {
@@ -365,6 +435,8 @@ Item {
                 // conversation (broker.may_read).
                 CardButton {
                     visible: !!(card.r && card.r.always)
+                    // What No and Yes leave of the row (queue count sits left).
+                    maxWidth: Math.max(160, parent.parent.width - 2 * 8 - 100 - 150)
                     primary: JarvisState.approvePick === 2
                     text: card.r && card.r.always ? card.r.always : ""
                     onClicked: { JarvisState.approvePick = 2; JarvisState.allow() }
@@ -620,7 +692,11 @@ Item {
         property string text: ""
         property bool primary: false
         signal clicked()
-        width: label.implicitWidth + 28
+        // maxWidth lets a long label ("Yes, all of ~/…/pdfs/") shrink with an
+        // ellipsis rather than push the row past the card's left edge, which
+        // cut off "No" and the start of the second button (Ahaan, 2026-11-13).
+        property real maxWidth: 100000
+        width: Math.min(label.implicitWidth + 28, maxWidth)
         height: 30
         radius: 9
         color: btn.primary ? Theme.alpha(Theme.accent, hov.hovered ? 0.38 : 0.26)
@@ -630,6 +706,8 @@ Item {
         Text {
             id: label
             anchors.centerIn: parent
+            width: Math.min(implicitWidth, btn.width - 28)
+            elide: Text.ElideMiddle
             text: btn.text
             font.family: Theme.font
             font.pixelSize: Theme.fsRow - 1

@@ -137,6 +137,7 @@ Rectangle {
     // like a failure, which is the opposite of what it is.
     readonly property string notice: Settings.kbWarn !== "" ? Settings.kbWarn
                                    : Settings.kbError !== "" ? Settings.kbError
+                                   : Settings.monError !== "" ? Settings.monError
                                    : Settings.winError
     readonly property bool noticeIsWarning: Settings.kbWarn !== ""
 
@@ -231,6 +232,7 @@ Rectangle {
         list.savedContentY = 0
         // And a refusal is about a box on the page being left.
         Settings.winError = ""
+        Settings.monError = ""
         Settings.kbError = ""
         Settings.kbWarn = ""
         // sel BEFORE pageKey, and the order is still load-bearing even with
@@ -551,6 +553,15 @@ Rectangle {
                         // is still reachable by keyboard, but finding it again
                         // in a list of thirteen is not the moment for that.
                         Settings.resetWindowRules()
+                        event.accepted = true
+                    } else if (event.key === Qt.Key_R
+                               && (event.modifiers & (Qt.ControlModifier | Qt.ShiftModifier))
+                               && Settings.listPageKeyOf(panel.pageKey) === "setup/monitors") {
+                        // Forget the selected screen: back to hardware.env's
+                        // rule (the built-in panel) or Hyprland's default. The
+                        // way out of a mode the screen turned out not to like.
+                        const r = panel.rows[panel.sel]
+                        if (r) { list.rememberScroll(); Settings.resetMonitor(r.id) }
                         event.accepted = true
                     } else if (event.key === Qt.Key_Right && searchInput.cursorPosition === searchInput.text.length) {
                         const r = panel.rows[panel.sel]

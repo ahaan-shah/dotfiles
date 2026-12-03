@@ -483,18 +483,30 @@ def _cached_local_stats(max_age):
     return stats
 
 
-def rpc_request(proc, request_id, method, params=None, timeout=8):
+def rpc_request(proc, pending, request_id, method, params=None, timeout=8):
   payload = {"id": request_id, "method": method, "params": params or {}}
   proc.stdin.write(json.dumps(payload) + "\n")
   proc.stdin.flush()
   deadline = time.time() + timeout
   while time.time() < deadline:
-    ready, _, _ = select.select([proc.stdout], [], [], 0.25)
-    if not ready:
+    # Lines are split here rather than by proc.stdout.readline(): that reads all
+    # the pipe holds into Python's own buffer and returns one line, and select()
+    # cannot see the rest. The server sends account/updated alongside the
+    # account/read reply, and when both came in one read with the notification
+    # first, the reply sat in the buffer until the timeout: the card lost its
+    # limits and said "account/read" (1 run in 12, 2026-11-26).
+    if b"\n" not in pending:
+      ready, _, _ = select.select([proc.stdout], [], [], 0.25)
+      if not ready:
+        continue
+      chunk = os.read(proc.stdout.fileno(), 65536)
+      if not chunk:
+        break
+      pending += chunk
       continue
-    line = proc.stdout.readline()
-    if not line:
-      break
+    raw, _, rest = pending.partition(b"\n")
+    line = bytes(raw)
+    pending[:] = rest
     try:
       message = json.loads(line)
     except Exception:
@@ -527,6 +539,62 @@ def limit_window(window):
   }
 
 
+# The last good reading, kept for when a probe fails: the Claude collector's
+# behaviour, asked for here too (Ahaan, 2026-11-26). Keyed by config dir AND
+# the signed-in account, so a switched login never shows the other one's
+# numbers. Signed out there is no account to key by, and nothing is kept.
+def limits_cache_path():
+  codex_home = Path(os.environ.get("CODEX_HOME") or (Path.home() / ".codex"))
+  try:
+    auth = json.loads((codex_home / "auth.json").read_text(encoding="utf-8"))
+    account_id = str((auth.get("tokens") or {}).get("account_id") or "")
+    if not account_id:
+      return None
+    digest = hashlib.sha1(f"{codex_home}\n{account_id}".encode("utf-8")).hexdigest()[:16]
+    return cache_root() / f"codex-limits-{digest}.json"
+  except Exception:
+    return None
+
+
+# A cached percentage is good until its window resets; after that it describes
+# a period that is over. One with no readable reset time is kept.
+def limit_window_open(entry):
+  try:
+    return datetime.fromisoformat(str(entry.get("resetsAt") or "")) > datetime.now(timezone.utc)
+  except Exception:
+    return True
+
+
+def use_cached_limits(result, cache_file):
+  cached = read_fresh_json(cache_file, float("inf")) if cache_file else None
+  if not isinstance(cached, dict) or not isinstance(cached.get("limits"), list):
+    return
+  limits = [entry for entry in cached["limits"] if isinstance(entry, dict) and limit_window_open(entry)]
+  fetched_ms = number(cached.get("fetchedAtMs"))
+  if not limits or fetched_ms <= 0:
+    return
+  stamp = datetime.fromtimestamp(fetched_ms / 1000)
+  when = stamp.strftime("%H:%M" if stamp.date() == datetime.now().date() else "%a %H:%M")
+  result["limits"] = limits
+  result["usageStatusText"] = f"Limits as of {when}"
+  # A probe that died before account/read answered has neither of these.
+  for key in ("tierLabel", "accountName"):
+    if cached.get(key) and not result.get(key):
+      result[key] = cached[key]
+
+
+def save_limits(result, cache_file):
+  if not cache_file:
+    return
+  payload = {"fetchedAtMs": round(time.time() * 1000), "limits": result["limits"]}
+  for key in ("tierLabel", "accountName"):
+    payload[key] = result.get(key, "")
+  try:
+    write_json(cache_file, payload)
+  except Exception as exc:
+    print(f"agent-usage-codex: could not write limits cache ({exc})", file=sys.stderr)
+
+
 def fetch_codex_rpc():
   result = {"limits": [], "tierLabel": "", "usageStatusText": "", "authHelpText": AUTH_HELP}
   codex = find_command("codex")
@@ -549,12 +617,16 @@ def fetch_codex_rpc():
     result["authHelpText"] = str(exc)
     return result
 
+  # Resolved before the probe, so a login changed during it is not mislabelled
+  # on the failure path; a success is saved only if the key still holds.
+  cache_file = limits_cache_path()
+  pending = bytearray()              # read from the pipe, not yet consumed
   try:
-    rpc_request(proc, 1, "initialize", {"clientInfo": {"name": "omarchy-agent-usage", "version": "1"}}, timeout=8)
+    rpc_request(proc, pending, 1, "initialize", {"clientInfo": {"name": "omarchy-agent-usage", "version": "1"}}, timeout=8)
     proc.stdin.write(json.dumps({"method": "initialized", "params": {}}) + "\n")
     proc.stdin.flush()
-    account_msg = rpc_request(proc, 2, "account/read", timeout=4)
-    limits_msg = rpc_request(proc, 3, "account/rateLimits/read", timeout=4)
+    account_msg = rpc_request(proc, pending, 2, "account/read", timeout=4)
+    limits_msg = rpc_request(proc, pending, 3, "account/rateLimits/read", timeout=4)
 
     account_result = account_msg.get("result") or {}
     account = account_result.get("account") or {}
@@ -587,9 +659,14 @@ def fetch_codex_rpc():
       entry = limit_window(window)
       if entry:
         result["limits"].append(entry)
+    if limits_error:
+      use_cached_limits(result, cache_file)
+    elif result["limits"] and limits_cache_path() == cache_file:
+      save_limits(result, cache_file)
   except Exception as exc:
     result["usageStatusText"] = "Codex limits unavailable"
-    result["authHelpText"] = str(exc)
+    result["authHelpText"] = f"No answer from Codex ({exc})."
+    use_cached_limits(result, cache_file)
   finally:
     try:
       proc.terminate()

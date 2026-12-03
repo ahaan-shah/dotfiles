@@ -251,8 +251,8 @@ to stdout, `agent-usage-update.sh` writes that to
 `~/.local/state/hyprahaan/agents/usage/<id>.json`, and the panel draws whatever
 is in that directory. Adding an agent is adding one file.
 
-Two ship: `agent-usage-claude` and `agent-usage-codex`, both Python, both
-adapted from omarchy (MIT). The installer's part in this is small and entirely
+Three ship, all Python: `agent-usage-claude` and `agent-usage-codex`, adapted
+from omarchy (MIT), and `agent-usage-agy` (Google Antigravity), ours. The installer's part in this is small and entirely
 about not breaking the contract:
 
 - **`packages`** installs `python` and `jq`. `python` was previously implicit —
@@ -277,10 +277,10 @@ error in any log. Nothing else in the install would have caught it.
 timer and no unit: the taskbar refreshes the records itself on a 15-minute
 timer and probes for a live agent process every 2 s. Installing a CLI does
 nothing on its own either — a collector that knows how to read it has to exist.
-Both shipped collectors are safe on a machine where that agent is absent: they
+The shipped collectors are safe on a machine where that agent is absent: they
 exit 0 having written a zeroed record, which is how they report "nothing yet"
 rather than failing, and the panel gates its tabs on the counters, so an unused
-agent puts no empty tab in the bar. Measured at ~0.1 s for both, concurrently,
+agent puts no empty tab in the bar. Measured at ~0.1 s for the first two, concurrently,
 with nothing authenticated — which is why `verify` can afford to run them.
 
 The records live outside both the repo and `~/.config` on purpose. They carry

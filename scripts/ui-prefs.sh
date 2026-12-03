@@ -9,6 +9,7 @@
 # KEYS: UI_FONT  ICON_THEME  GTK_THEME  PALETTE  DEFAULT_BROWSER
 #       DEFAULT_TERMINAL  DEFAULT_EDITOR  DEFAULT_PDF
 #       DOCK_AUTOHIDE (overlap|always)  DOCK_POSITION (bottom|left|right)
+#       DOCK_ENABLED  (on|off) — off unloads the dock from the shell entirely
 #       SWITCHER_SPECIAL (on|off|workspace) — Alt+Tab lists all windows,
 #                        all but minimized, or only the focused workspace's
 #       BAR_POSITION     (top|left|right) — Settings -> Shell -> Bar
@@ -22,6 +23,8 @@
 #                        Claude EVE talks to
 #       AI_LEVEL         (basic|advanced) — Settings -> AI -> EVE's
 #                        capabilities; advanced starts jarvis/broker.py
+#       AI_KEEP_DAYS     (1..30) — Settings -> AI -> Keep chats for; EVE deletes a
+#                        conversation (transcript and all) unused this many days
 #       NOTIF_DND        (on|off) — Settings -> Setup -> Notifications; on: no
 #                        island drop and no sound, the center still fills
 #       NOTIF_SOUND      (on|off) — play NOTIF_SOUND_NAME on arrival
@@ -60,7 +63,7 @@ CONF="${XDG_CONFIG_HOME:-$HOME/.config}/scripts/ui.conf"
 
 die() { echo "ui-prefs: $*" >&2; exit 1; }
 
-VALID_KEYS="UI_FONT ICON_THEME GTK_THEME PALETTE DEFAULT_BROWSER DEFAULT_TERMINAL DEFAULT_EDITOR DEFAULT_BROWSER_DESKTOP DEFAULT_PDF DOCK_AUTOHIDE DOCK_POSITION SWITCHER_SPECIAL BAR_POSITION BAR_HIDDEN BAR_STYLE BAR_AUTOHIDE AI_ENABLED AI_MODEL AI_LEVEL NOTIF_DND NOTIF_SOUND NOTIF_SOUND_NAME NOTIF_AUTODISMISS NOTIF_DURATION"
+VALID_KEYS="UI_FONT ICON_THEME GTK_THEME PALETTE DEFAULT_BROWSER DEFAULT_TERMINAL DEFAULT_EDITOR DEFAULT_BROWSER_DESKTOP DEFAULT_PDF DOCK_AUTOHIDE DOCK_POSITION DOCK_ENABLED SWITCHER_SPECIAL BAR_POSITION BAR_HIDDEN BAR_STYLE BAR_AUTOHIDE AI_ENABLED AI_MODEL AI_LEVEL AI_KEEP_DAYS NOTIF_DND NOTIF_SOUND NOTIF_SOUND_NAME NOTIF_AUTODISMISS NOTIF_DURATION"
 
 # ── store ────────────────────────────────────────────────────────────────
 
@@ -328,44 +331,126 @@ list_pdf_viewers() {
     return 0
 }
 
-# Terminals and editors have no equivalent of the http-handler marker, so these
-# are probe lists: a fixed set of candidates, filtered down to what is actually
-# installed. A candidate that is not installed is simply not offered.
+# Terminals and editors are found the way browsers and PDF viewers are: by
+# scanning the .desktop files, so whatever is installed next shows up on the
+# next opening of the menu with nothing here to edit. They were fixed probe
+# lists until 2026-11-16, when Ahaan installed his own editor, allwrite
+# (~/.local/bin, its own .desktop with Categories=TextEditor and
+# MimeType=text/markdown;text/plain), and it was not offered.
 #
-# Each entry is  command:label.  The command is the value, because that is what
-# DEFAULT_TERMINAL becomes and what every `$TERMINAL -e …` caller runs — which
-# is also why this stays a probe list rather than a scan of the TerminalEmulator
-# category: a desktop file's Exec is a path with flags on it
+# The probe lists stay, appended after the scan, for the tools that ship no
+# .desktop at all (helix, micro, nano, alacritty on some packagings). A scanned
+# row wins over a probed one for the same command — the scan carries the app's
+# own Name= — EXCEPT the label: the probe's label is kept where one exists,
+# because "Kitty" is what this menu has always said and kitty.desktop says
+# "kitty".
+#
+# The value is still a COMMAND for both, not a .desktop name: DEFAULT_TERMINAL
+# is what every `$TERMINAL -e …` caller runs and DEFAULT_EDITOR becomes $EDITOR.
+# A desktop file's Exec is a path with flags on it
 # ("/usr/bin/ghostty --gtk-single-instance=true"), and that is not a thing you
-# can append `-e` to.
+# can append `-e` to, so the value is Exec's first word. When that is an
+# absolute path and the bare name resolves to the same file on PATH, the bare
+# name is used ("/usr/bin/codium" -> codium); otherwise the path is kept
+# (allwrite's Exec is /home/USER/.local/bin/allwrite, and Hyprland's PATH is
+# not promised to include ~/.local/bin).
 #
 # No per-terminal icon. The font has no mark for kitty, ghostty, alacritty or
 # any of the others — only generic console glyphs — and Ahaan's call is that one
 # honest terminal glyph on every row beats a row of themed PNGs that ignore the
 # palette. The page's own glyph is what they all wear.
+
+# exec_cmd <desktop file> — Exec's first word, bare where that is unambiguous.
+# Empty when the binary is gone: a .desktop left behind by an uninstall (or a
+# hand-made one pointing at a deleted file) is not an installed app.
+exec_cmd() {
+    local e c
+    e="$(sed -n 's/^Exec=//p' "$1" | head -1)"
+    c="${e%% *}"
+    [ -n "$c" ] || return 0
+    case "$c" in
+        /*) [ -x "$c" ] || return 0
+            [ "$(command -v "${c##*/}" 2>/dev/null)" = "$c" ] && c="${c##*/}" ;;
+        *)  command -v "$c" >/dev/null 2>&1 || return 0 ;;
+    esac
+    printf '%s' "$c"
+}
+
+# skip_entry <desktop file> — shared filters: Hidden=true is the spec's
+# "deleted"; --app= entries are webapp-install.sh's (they inherit chromium's
+# lines and are not apps of their own).
+skip_entry() {
+    [ "$(grep -c '^Hidden=true' "$1" || true)" -gt 0 ] && return 0
+    [ "$(grep -c '^Exec=.*--app=' "$1" || true)" -gt 0 ] && return 0
+    return 1
+}
+
+# Probed rows come second, and awk keeps a command's first row, so a scanned
+# row beats a probed one (each scan loop has already swapped in the probe's
+# label where the command is one the probe list knows).
+# Sorted by label at the end, as the other listings are.
+_merge_by_command() {
+    awk -F'\t' 'BEGIN { OFS = "\t" } !seen[$1]++' | sort -f -t"$(printf '\t')" -k2,2
+}
+
 list_terminals() {
-    local t c name
-    for t in kitty:Kitty alacritty:Alacritty foot:Foot wezterm:WezTerm \
-             ghostty:Ghostty gnome-terminal:"GNOME Terminal" konsole:Konsole \
-             xterm:xterm; do
-        c="${t%%:*}"; name="${t#*:}"
-        command -v "$c" >/dev/null 2>&1 && printf '%s\t%s\t%s\n' "$c" "$name" ""
-    done
+    local t c name f
+    local probes='kitty:Kitty alacritty:Alacritty foot:Foot wezterm:WezTerm ghostty:Ghostty gnome-terminal:GNOME_Terminal konsole:Konsole xterm:xterm'
+    {
+        # One grep over every entry instead of one per file: 160 ms -> 26 ms.
+        grep -l '^Categories=.*TerminalEmulator' "$HOME"/.local/share/applications/*.desktop \
+            /usr/share/applications/*.desktop 2>/dev/null | while IFS= read -r f; do
+            skip_entry "$f" && continue
+            # NoDisplay IS filtered here, unlike the PDF list: kitty-open.desktop
+            # is a URL launcher filed under TerminalEmulator, and the terminal
+            # it runs is listed by its own visible entry.
+            [ "$(grep -c '^NoDisplay=true' "$f" || true)" -eq 0 ] || continue
+            c="$(exec_cmd "$f")"; [ -n "$c" ] || continue
+            name="$(sed -n 's/^Name=//p' "$f" | head -1)"
+            for t in $probes; do [ "${t%%:*}" = "$c" ] && name="${t#*:}"; done
+            printf '%s\t%s\t%s\n' "$c" "${name//_/ }" ""
+        done
+        for t in $probes; do
+            c="${t%%:*}"; name="${t#*:}"
+            command -v "$c" >/dev/null 2>&1 && printf '%s\t%s\t%s\n' "$c" "${name//_/ }" ""
+        done
+    } | _merge_by_command
     return 0
 }
 
+# An editor is anything that says it opens plain text or Markdown
+# (text/plain, text/markdown, text/x-markdown in MimeType). Measured on this
+# machine 2026-11-16 that catches allwrite, wwrite, Neovim, Vim, VSCodium,
+# GNOME Text Editor, Apostrophe, Obsidian and LibreOffice Writer. Writer is
+# dropped by its WordProcessor category: it claims text/plain among ~100 office
+# types, and apply_editor would hand it every one of them. Category TextEditor
+# alone is not enough — codium-url-handler carries it and opens only vscode://
+# links — so it is the MimeType that decides.
+#
 # The label is the editor's NAME, not its command: "nvim" and "hx" are how you
-# invoke them, not what they are called, and a list of binaries reads as a list
-# of binaries. The value is still the command — that is what $EDITOR becomes —
-# so the two halves of each entry are deliberately different strings.
+# invoke them, not what they are called. The value is still the command — that
+# is what $EDITOR becomes — so the two halves of each entry are deliberately
+# different strings.
 list_editors() {
-    local e c name
-    for e in nvim:Neovim vim:Vim helix:Helix hx:Helix nano:Nano micro:Micro \
-             emacs:Emacs code:"VS Code" codium:VSCodium zed:Zed gedit:gedit \
-             kate:Kate; do
-        c="${e%%:*}"; name="${e#*:}"
-        command -v "$c" >/dev/null 2>&1 && printf '%s\t%s\t%s\n' "$c" "$name" ""
-    done
+    local e c name f
+    local probes='nvim:Neovim vim:Vim helix:Helix hx:Helix nano:Nano micro:Micro emacs:Emacs code:VS_Code codium:VSCodium zed:Zed gedit:gedit kate:Kate'
+    {
+        # One grep over all the entries, not one per file: 245 ms -> 100 ms
+        # (the old probe list was 8 ms; browsers' scan is ~460).
+        grep -lE '^MimeType=(.*;)?text/(plain|markdown|x-markdown)(;|$)' "$HOME"/.local/share/applications/*.desktop \
+            /usr/share/applications/*.desktop 2>/dev/null | while IFS= read -r f; do
+            [ "$(grep -c '^Categories=.*WordProcessor' "$f" || true)" -eq 0 ] || continue
+            skip_entry "$f" && continue
+            c="$(exec_cmd "$f")"; [ -n "$c" ] || continue
+            name="$(sed -n 's/^Name=//p' "$f" | head -1)"
+            for e in $probes; do [ "${e%%:*}" = "$c" ] && name="${e#*:}"; done
+            printf '%s\t%s\t%s\n' "$c" "${name//_/ }" ""
+        done
+        for e in $probes; do
+            c="${e%%:*}"; name="${e#*:}"
+            command -v "$c" >/dev/null 2>&1 && printf '%s\t%s\t%s\n' "$c" "${name//_/ }" ""
+        done
+    } | _merge_by_command
     return 0
 }
 
@@ -441,13 +526,15 @@ apply_palette() {
 # basename, so /usr/bin/kitty counts). Empty if nothing on the search path does.
 desktop_for_cmd() {
     local c="$1" f e
-    for f in "$HOME/.local/share/applications/$c.desktop" "/usr/share/applications/$c.desktop"; do
+    for f in "$HOME/.local/share/applications/${c##*/}.desktop" "/usr/share/applications/${c##*/}.desktop"; do
         [ -f "$f" ] && { basename "$f"; return 0; }
     done
     for f in "$HOME"/.local/share/applications/*.desktop /usr/share/applications/*.desktop; do
         [ -f "$f" ] || continue
         e="$(sed -n 's/^Exec=//p' "$f" | head -1)"; e="${e%% *}"
-        [ "${e##*/}" = "$c" ] && { basename "$f"; return 0; }
+        # ${c##*/} too: list_editors keeps a full path when the bare name is
+        # not on PATH (allwrite's /home/USER/.local/bin/allwrite).
+        [ "${e##*/}" = "${c##*/}" ] && { basename "$f"; return 0; }
     done
     return 0
 }
@@ -546,6 +633,7 @@ case "$cmd" in
         case "$key=$val" in
             DOCK_AUTOHIDE=overlap|DOCK_AUTOHIDE=always) ;;
             DOCK_POSITION=bottom|DOCK_POSITION=left|DOCK_POSITION=right) ;;
+            DOCK_ENABLED=on|DOCK_ENABLED=off) ;;
             DOCK_*) die "bad value for $key: $val" ;;
             SWITCHER_SPECIAL=on|SWITCHER_SPECIAL=off|SWITCHER_SPECIAL=workspace) ;;
             SWITCHER_SPECIAL=*) die "bad value for $key: $val" ;;
@@ -569,6 +657,9 @@ case "$cmd" in
             AI_MODEL=*) die "bad value for $key: $val" ;;
             AI_LEVEL=basic|AI_LEVEL=advanced) ;;
             AI_LEVEL=*) die "bad value for $key: $val" ;;
+            # Whole days, 1 to 30, no leading zero. jarvis/chat.py re-checks.
+            AI_KEEP_DAYS=*)
+                [[ "$val" =~ ^([1-9]|[12][0-9]|30)$ ]] || die "bad value for $key: $val" ;;
             # Closed sets, like the dock's: NotifState reads these verbatim.
             NOTIF_DND=on|NOTIF_DND=off|NOTIF_SOUND=on|NOTIF_SOUND=off) ;;
             NOTIF_AUTODISMISS=on|NOTIF_AUTODISMISS=off) ;;

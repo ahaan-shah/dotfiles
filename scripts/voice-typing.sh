@@ -131,8 +131,16 @@ current_model() {
 # Whether a download is finished is voxtype's answer: an interrupted curl leaves
 # a .part, which a test for the file's existence would not catch for ONNX's
 # multi-file directories.
+#
+# Asked of the ONNX build when there is one. From voxtype 1.2.1 /usr/bin/voxtype
+# leaves the ONNX engines out of `info models` altogether (2026-11-16: it listed
+# tiny.en,base.en,small.en; voxtype-onnx-avx2 listed those plus moonshine-base
+# and parakeet-tdt-0.6b-v2-int8). So switching back to Parakeet took the
+# not-installed branch, and the download then failed: "Could not download".
 installed_ids() {
-    voxtype info models --json 2>/dev/null \
+    local lister
+    lister=$(onnx_bin)
+    "${lister:-voxtype}" info models --json 2>/dev/null \
         | jq -r '[.engines[].models[] | select(.installed == true) | .download_arg] | join(",")' 2>/dev/null
 }
 
@@ -250,7 +258,8 @@ cmd_set_model() {
     local bin=
     if [ "$engine" != whisper ]; then
         bin=$(onnx_bin)
-        [ -n "$bin" ] || die "This voxtype has no ONNX build, so $label cannot run"
+        # voxtype-bin >= 1.2.1 ships ONNX only when asked for at build time.
+        [ -n "$bin" ] || die "This voxtype has no ONNX build, so $label cannot run. Rebuild it: VOXTYPE_VARIANTS=onnx-avx2 yay -S --rebuild voxtype-bin"
     fi
 
     # Checked now AND after the download: that can take minutes, and dictating

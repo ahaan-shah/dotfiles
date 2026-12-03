@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=Opentern Dev
+GenericName=Market Analysis
+Comment=Development build of Opentern (5966c36+changes)
+Exec=/home/USER/.local/bin/opentern-dev
+Icon=opentern-dev
+Terminal=false
+Categories=Office;Finance;
+Keywords=trading;charts;stocks;crypto;backtest;pine;
+StartupWMClass=opentern-dev
+StartupNotify=true

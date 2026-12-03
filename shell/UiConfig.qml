@@ -48,6 +48,13 @@ QtObject {
     // in the same frame instead of after the inotify round trip; the file read
     // that follows lands the same value.
     property string dockHide:     "overlap"
+    // The dock's master switch (Settings -> Setup -> Dock -> Dock, 2026-11-23).
+    // "off" does not hide the dock, it UNLOADS it: MacShell.qml's LazyLoader
+    // destroys its three per-screen windows (dock, hover preview, Downloads
+    // drawer) with their scene graphs, buffers and the 50 ms cursor poll.
+    // Ahaan: "turn it off from the quick shell itself so that it saves RAM".
+    // "on" builds them again. "on" by default, so no ui.conf means a dock.
+    property string dockEnabled:  "on"
     property string dockPosition: "bottom"
     // The app switcher's one preference (Settings -> Setup -> App switcher,
     // 2026-09-28). "off": Alt+Tab leaves special-workspace windows out, as it
@@ -77,6 +84,11 @@ QtObject {
     // "basic" is the chat it was, "advanced" adds jarvis/broker.py's tools.
     // Basic by default, so a machine with no ui.conf gets the narrower one.
     property string aiLevel: "basic"
+    // How long EVE keeps a conversation nobody has touched (Settings -> AI ->
+    // Keep chats for, 2026-11-13): whole days, "1" to "30", as a string like
+    // the notification duration. jarvis/chat.py reads ui.conf itself when it
+    // prunes, so this is only what the settings row shows.
+    property string aiKeepDays: "7"
     // Notifications (Settings -> Setup -> Notifications, 2026-11-02).
     // Every default is what the daemon did before the page existed: DND off,
     // silent, the island drop ends by itself after 2.5 s. notifSound is the
@@ -181,6 +193,7 @@ QtObject {
             "DEFAULT_EDITOR":   "editor",
             "DOCK_AUTOHIDE":    "dockHide",
             "DOCK_POSITION":    "dockPosition",
+            "DOCK_ENABLED":     "dockEnabled",
             "SWITCHER_SPECIAL": "switcherSpecial",
             "BAR_POSITION":     "barPosition",
             "BAR_HIDDEN":       "barHidden",
@@ -189,6 +202,7 @@ QtObject {
             "AI_ENABLED":       "aiEnabled",
             "AI_MODEL":         "aiModel",
             "AI_LEVEL":         "aiLevel",
+            "AI_KEEP_DAYS":     "aiKeepDays",
             "NOTIF_DND":        "notifDnd",
             "NOTIF_SOUND":      "notifSound",
             "NOTIF_SOUND_NAME": "notifSoundName",

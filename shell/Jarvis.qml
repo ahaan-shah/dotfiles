@@ -26,8 +26,8 @@
 // about to do (a screenshot, an app opening) must find the desktop as it was.
 //
 // Sessions (2026-10-20, when EVE became Claude): SUPER+SPACE (ipc `fresh`)
-// starts a new conversation, SUPER+ALT+SPACE (ipc `open`) carries on the
-// current one — the other way round for its first few hours.
+// starts a new conversation. (SUPER+ALT+SPACE, ipc `open`, carried on the
+// current one until 2026-11-13, when Ahaan removed it as redundant.)
 // Down grows the pill to list EVE's conversations — "New chat" first, then
 // newest first — Up/Down walk it, Enter switches, Esc or Up past the top
 // closes it. Switching does not send. (A session name on the pill's right
@@ -45,7 +45,6 @@ Scope {
 
     IpcHandler {
         target: "jarvis"
-        function open(): void { JarvisState.open(false, false) }
         function fresh(): void { JarvisState.open(false, true) }
         // SUPER+A: JarvisState.listen says what each press does.
         function voice(): void { JarvisState.listen() }

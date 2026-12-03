@@ -11,6 +11,12 @@
 # window on the desktop by 11%. The scale had been chosen in the panel weeks
 # earlier and was recorded nowhere.
 #
+# Since 2026-11-18 the panel sets scale through scripts/monitors.py, which also
+# records it in monitors.conf, the store hyprland.lua prefers once a monitor
+# has a record. This script still runs after it (chained, Bar.qml
+# dispSetScale) so hardware.env — the fallback when that store has no record,
+# and what install.sh's profile describes — never disagrees with the screen.
+#
 # Reads the EFFECTIVE scale back out of hyprctl rather than taking it as an
 # argument. Hyprland snaps a scale it cannot divide into an integer logical
 # size to the nearest one it can — ask for 1.75 on 2880x1620 and you land on

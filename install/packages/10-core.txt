@@ -187,7 +187,6 @@ calibre                   # mimeapps.list: application/epub+zip (calibre-ebook-v
 wiremix                   # Bar.qml: the audio panel's mixer button
 bluetui                   # Bar.qml: right-click on Bluetooth, and its panel
 impala                    # Bar.qml: right-click on wifi, and its panel
-nwg-displays              # Settings.qml: the displays row
 playerctl                 # jarvis/broker.py: EVE's music tool
 
 # ── referenced by configs this installer deploys ──────────────────────

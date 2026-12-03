@@ -1,0 +1,362 @@
+#!/usr/bin/python3
+"""Collect Google Antigravity CLI (agy) usage into one display-ready record.
+
+Limits come from agy's own `-p /usage`, which its changelog documents as
+answered without starting a turn, spending quota or leaving a conversation
+behind (measured 2026-11-26: num_turns 0, every token count 0). Asking the CLI
+means its sign-in token is never read here. Tokens come from its conversation
+databases. Ours, not omarchy's: there is no upstream to diff against.
+"""
+
+import argparse
+import hashlib
+import json
+import os
+import select
+import shutil
+import signal
+import sqlite3
+import subprocess
+import sys
+import tempfile
+import time
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+AGENT_ID = "agy"
+AGENT_NAME = "Antigravity"
+DATA_DIR = Path.home() / ".gemini" / "antigravity-cli"
+# The probe takes about 9 s, so opening and shutting the panel reuses a reading.
+PROBE_MIN_INTERVAL_SECONDS = 60
+PROBE_TIMEOUT_SECONDS = 40
+
+
+def cache_root():
+  root = Path(os.environ.get("XDG_CACHE_HOME") or (Path.home() / ".cache")) / "hyprahaan" / "agent-usage"
+  root.mkdir(parents=True, exist_ok=True)
+  return root
+
+
+def read_json(path):
+  try:
+    data = json.loads(path.read_text(encoding="utf-8"))
+    return data if isinstance(data, dict) else {}
+  except Exception:
+    return {}
+
+
+def write_json(path, payload):
+  # A unique temp name: collectors can run at once (see the codex one).
+  fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=path.name + ".", suffix=".tmp")
+  try:
+    with os.fdopen(fd, "w", encoding="utf-8") as handle:
+      json.dump(payload, handle, separators=(",", ":"))
+    os.replace(tmp, path)
+  except Exception as exc:
+    Path(tmp).unlink(missing_ok=True)
+    print(f"agent-usage-agy: could not write {path.name} ({exc})", file=sys.stderr)
+
+
+# ------------------------------------------------------------------- tokens
+#
+# conversations/<id>.db has one gen_metadata row per model call, a protobuf
+# with no published schema. The fields were read off a live database: 1 is the
+# call; in it 19 is the model id and 4 the usage: 2 input, 3 output (9 thinking
+# + 10 response, both included), 4 cache write, 5 cache read, 7 response id.
+# 4 and 5 are from the same message in Google's older clients; the one call on
+# disk then had neither. The call carries no plain date, but steps.metadata
+# does (1.1 epoch seconds) and repeats the response id at 9.7.
+
+
+def varint(buf, i):
+  result = shift = 0
+  while True:
+    byte = buf[i]
+    i += 1
+    result |= (byte & 127) << shift
+    if byte < 128:
+      return result, i
+    shift += 7
+
+
+def fields(buf):
+  """First value of each field number; length-delimited ones stay bytes."""
+  out, i = {}, 0
+  while i < len(buf):
+    key, i = varint(buf, i)
+    wire = key & 7
+    if wire == 0:
+      value, i = varint(buf, i)
+    elif wire in (1, 5):
+      size = 8 if wire == 1 else 4
+      value, i = buf[i:i + size], i + size
+    elif wire == 2:
+      size, i = varint(buf, i)
+      value, i = buf[i:i + size], i + size
+      if i > len(buf):
+        raise ValueError("truncated")
+    else:
+      raise ValueError(f"wire type {wire}")
+    out.setdefault(key >> 3, value)
+  return out
+
+
+def sub(message, number):
+  value = message.get(number)
+  return fields(value) if isinstance(value, bytes) else {}
+
+
+def count(message, number):
+  value = message.get(number)
+  return value if isinstance(value, int) else 0
+
+
+def scan_db(path):
+  """[[response id, day, model, input, output, cache read, cache write], ...]"""
+  fallback = datetime.fromtimestamp(path.stat().st_mtime).strftime("%Y-%m-%d")
+  calls, days = [], {}
+  db = sqlite3.connect(f"{path.resolve().as_uri()}?mode=ro", uri=True, timeout=2)
+  try:
+    for (blob,) in db.execute("select metadata from steps where metadata is not null"):
+      try:
+        step = fields(blob)
+        seconds = count(sub(step, 1), 1)
+        rid = sub(step, 9).get(7)
+        if isinstance(rid, bytes) and seconds:
+          days[rid] = datetime.fromtimestamp(seconds).strftime("%Y-%m-%d")
+      except Exception:
+        continue
+    for (blob,) in db.execute("select data from gen_metadata where data is not null"):
+      try:
+        call = sub(fields(blob), 1)
+        usage = sub(call, 4)
+        rid, model = usage.get(7, b""), call.get(19, b"")
+        row = [count(usage, n) for n in (2, 3, 5, 4)]
+        if sum(row) > 0:
+          calls.append([rid.decode("utf-8", "replace"), days.get(rid, fallback),
+                        model.decode("utf-8", "replace") or "unknown"] + row)
+      except Exception:
+        continue
+  finally:
+    db.close()
+  return calls
+
+
+def collect_stats(force):
+  # Each row is ~72 KB, so a database is read again only when it changed.
+  index_file = cache_root() / "agy-scan-index.json"
+  index = {} if force else read_json(index_file)
+  fresh = {}
+  for path in sorted((DATA_DIR / "conversations").glob("*.db")):
+    try:
+      stamp = []
+      for part in (path, path.with_name(path.name + "-wal")):
+        if part.exists():
+          st = part.stat()
+          stamp += [st.st_mtime_ns, st.st_size]
+      known = index.get(path.name)
+      if isinstance(known, dict) and known.get("stamp") == stamp:
+        fresh[path.name] = known
+      else:
+        fresh[path.name] = {"stamp": stamp, "calls": scan_db(path)}
+    except Exception as exc:
+      print(f"agent-usage-agy: {path.name}: {exc}", file=sys.stderr)
+      if isinstance(index.get(path.name), dict):
+        fresh[path.name] = index[path.name]
+  if fresh != index:
+    write_json(index_file, fresh)
+
+  now = datetime.now()
+  today = now.strftime("%Y-%m-%d")
+  models, daily, seen = {}, {}, set()
+  prompts = today_prompts = 0
+  sessions, today_sessions, today_models = set(), set(), {}
+  for name, entry in fresh.items():
+    for rid, day, model, given, made, cached, written in entry.get("calls") or []:
+      if rid:                        # a forked conversation repeats its parent's calls
+        if rid in seen:
+          continue
+        seen.add(rid)
+      total = given + made + cached + written
+      bucket = models.setdefault(model, {"inputTokens": 0, "outputTokens": 0,
+                                         "cacheReadInputTokens": 0, "cacheCreationInputTokens": 0})
+      bucket["inputTokens"] += given
+      bucket["outputTokens"] += made
+      bucket["cacheReadInputTokens"] += cached
+      bucket["cacheCreationInputTokens"] += written
+      daily[day] = daily.get(day, 0) + total
+      prompts += 1
+      sessions.add(name)
+      if day == today:
+        today_prompts += 1
+        today_sessions.add(name)
+        today_models[model] = today_models.get(model, 0) + total
+  recent = [(now - timedelta(days=n)).strftime("%Y-%m-%d") for n in range(6, -1, -1)]
+  return {
+    "todayPrompts": today_prompts,
+    "todaySessions": len(today_sessions),
+    "todayTotalTokens": daily.get(today, 0),
+    "todayTokensByModel": today_models,
+    "recentDays": [{"date": day, "messageCount": daily.get(day, 0)} for day in recent],
+    "dailyTokens": daily,
+    "totalPrompts": prompts,
+    "totalSessions": len(sessions),
+    "activeDays": len(daily),
+    "activeDates": sorted(daily),
+    "modelUsage": models,
+  }
+
+
+# ------------------------------------------------------------------- limits
+
+
+def probe(agy):
+  """(data, error): /usage's payload, or why there is none."""
+  root = cache_root()
+  # Signed out, agy opens a browser on Google's sign-in page and waits 60 s,
+  # with or without a terminal (seen 2026-11-26 with a stand-in xdg-open). From
+  # a 15-minute timer that is a sign-in tab every 15 minutes, so for the probe
+  # xdg-open is `true`, there is no display, and the prompt ends it.
+  stubs = root / "agy-no-browser"
+  stubs.mkdir(exist_ok=True)
+  if not (stubs / "xdg-open").exists():
+    (stubs / "xdg-open").symlink_to(shutil.which("true") or "/usr/bin/true")
+  env = {k: v for k, v in os.environ.items() if k not in ("DISPLAY", "WAYLAND_DISPLAY")}
+  env["PATH"] = f"{stubs}{os.pathsep}{env.get('PATH', '/usr/bin')}"
+  env["BROWSER"] = str(stubs / "xdg-open")
+  try:
+    proc = subprocess.Popen(
+      # The argument `/usage` is also how the panel's live check knows this is
+      # not a session (Bar.qml, agentLiveProc). The log would be one file per run.
+      [agy, "--log-file", "/dev/null", "-p", "/usage", "--output-format", "json"],
+      stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+      env=env, cwd=root, start_new_session=True,
+    )
+  except Exception as exc:
+    return None, str(exc)
+  out = b""
+  error = f"agy gave no answer in {PROBE_TIMEOUT_SECONDS} s."
+  deadline = time.time() + PROBE_TIMEOUT_SECONDS
+  try:
+    while time.time() < deadline:
+      if not select.select([proc.stdout], [], [], 0.25)[0]:
+        continue
+      chunk = os.read(proc.stdout.fileno(), 65536)
+      if not chunk:
+        error = "agy's answer could not be read."
+        break
+      out += chunk
+      if b"Authentication required" in out:
+        return None, "auth"
+  finally:
+    try:
+      os.killpg(proc.pid, signal.SIGKILL)
+    except OSError:
+      pass
+    proc.wait()
+  for line in out.decode("utf-8", "replace").splitlines():
+    try:
+      message = json.loads(line)
+    except Exception:
+      continue
+    if not isinstance(message, dict):
+      continue
+    if message.get("error"):
+      return None, str(message["error"])
+    data = (message.get("command") or {}).get("data")
+    if isinstance(data, dict):
+      return data, ""
+  return None, error
+
+
+def to_limits(data):
+  limits = []
+  for group in data.get("groups") or []:
+    # "Gemini Models", "Claude and GPT models": one card holds both, so each
+    # meter says whose it is.
+    who = str(group.get("name") or "")
+    for tail in (" Models", " models"):
+      who = who.removesuffix(tail)
+    who = who.replace(" and ", "/")
+    for bucket in group.get("buckets") or []:
+      try:
+        used = min(1.0, max(0.0, 1.0 - float(bucket["remaining_fraction"])))
+      except Exception:
+        continue
+      window = str(bucket.get("window") or "")
+      label, short = {"weekly": ("Weekly (7-day)", "weekly"),
+                      "5h": ("Session (5-hour)", "session")}.get(window, (window, window))
+      # The epoch is its way of saying the window has not started.
+      reset = str(bucket.get("reset_time") or "")
+      limits.append({"label": label, "title": f"{who} {short}".strip(), "percent": used,
+                     "resetsAt": "" if reset.startswith("1970-") else reset})
+  return limits
+
+
+def window_open(entry):
+  try:
+    return datetime.fromisoformat(entry["resetsAt"].replace("Z", "+00:00")) > datetime.now(timezone.utc)
+  except Exception:
+    return True
+
+
+def collect_limits(force):
+  result = {"limits": [], "tierLabel": "", "usageStatusText": "",
+            "authHelpText": "Run `agy` to sign in.", "accountName": "Antigravity"}
+  path = os.pathsep.join([os.environ.get("PATH", ""), str(Path.home() / ".local" / "bin")])
+  agy = shutil.which("agy", path=path)
+  if not agy:
+    result["usageStatusText"] = "Antigravity unavailable"
+    result["authHelpText"] = "agy not found in PATH"
+    return result
+
+  # As with the other two: the last good reading, less any window since reset.
+  cache_file = cache_root() / f"agy-limits-{hashlib.sha1(str(DATA_DIR).encode()).hexdigest()[:16]}.json"
+  cached = read_json(cache_file)
+  kept = [e for e in cached.get("limits") or [] if isinstance(e, dict) and window_open(e)]
+  fetched = float(cached.get("fetchedAtMs") or 0) / 1000
+  if kept and not force and 0 <= time.time() - fetched < PROBE_MIN_INTERVAL_SECONDS:
+    result["limits"] = kept
+    return result
+
+  data, error = probe(agy)
+  limits = to_limits(data) if data else []
+  if limits:
+    result["limits"] = limits
+    write_json(cache_file, {"fetchedAtMs": round(time.time() * 1000), "limits": limits})
+    return result
+  if error == "auth":
+    # Signed out: the next login may be another account, so nothing is kept.
+    cache_file.unlink(missing_ok=True)
+    result["usageStatusText"] = "Not signed in"
+    return result
+  result["limits"] = kept
+  result["authHelpText"] = error or "agy reported no limits."
+  result["usageStatusText"] = "Antigravity limits unavailable"
+  if kept:
+    stamp = datetime.fromtimestamp(fetched)
+    same = stamp.date() == datetime.now().date()
+    result["usageStatusText"] = "Limits as of " + stamp.strftime("%H:%M" if same else "%a %H:%M")
+  return result
+
+
+def main():
+  parser = argparse.ArgumentParser()
+  parser.add_argument("--force", action="store_true")
+  parser.add_argument("--limits-only", action="store_true")   # the scan is incremental anyway
+  args = parser.parse_args()
+  record = {
+    "schemaVersion": 1,
+    "id": AGENT_ID,
+    "name": AGENT_NAME,
+    "updatedAt": datetime.now(timezone.utc).isoformat(),
+    "ready": True,
+    "hasLocalStats": True,
+  }
+  record.update(collect_stats(args.force))
+  record.update(collect_limits(args.force))
+  print(json.dumps(record, separators=(",", ":")))
+
+
+if __name__ == "__main__":
+  main()

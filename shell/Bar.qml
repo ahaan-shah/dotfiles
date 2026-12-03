@@ -88,25 +88,6 @@ Scope {
     readonly property color ncBorder: Theme.line
     readonly property string ncFont: UiConfig.fontFamily
 
-    //=====================================================================//
-    //  PANEL TEXT SIZE  —  change this one number                         //
-    //=====================================================================//
-    //  Every font.pixelSize inside the six dropdown panels (notification centre,
-    //  calendar, battery, wifi, bluetooth, audio) is written as
-    //  root.ns(<base>), so this single multiplier scales all of them at once.
-    //
-    //    1.00 = the sizes measured to fit exactly after the switch to
-    //           JetBrainsMono, which is 20% wider than the UbuntuMono it
-    //           replaced. Below 1.00 everything just gets smaller.
-    //    1.10 = current. Comfortable, still ~8% of headroom left.
-    //    1.20 = the bleed threshold — at this point panel text is back to the
-    //           width that ran off the right edge of the wifi panel.
-    //
-    //  Nudge it in 0.05 steps. Anything at or above 1.20 will overflow.
-    //  The bar's own text is separate: that is `fontSize` near the top.
-    readonly property real ncScale: 1.10
-    function ns(base) { return Math.round(base * root.ncScale) }
-
     // Gap between the bar and any dropdown beneath it. These windows are layer
     // surfaces whose top already begins below the bar's 44px exclusive zone, so
     // this is the visible gap on top of that — one knob for all six dropdowns
@@ -204,6 +185,13 @@ Scope {
     // were already open when the shell started are numbered by pid, which is
     // launch order for separate apps. A plain object mutated in place, so
     // numbering a new window does not re-run the bindings that read it.
+    //
+    // Scrolling layout (Ahaan, 2026-11-13: "ordered based on the order i have
+    // them in the workspace"): there the strip IS the order, so tiled windows
+    // sort by position, left column to right and top to bottom within a
+    // column; floating windows follow, in open order. Scrolling the strip
+    // shifts every x equally, so the order does not move with it. Tiling and
+    // floating keep open order, which Ahaan likes there.
     readonly property var _openSeq: ({ n: 0, of: {} })
     function openOrder(list) {
         const seq = root._openSeq
@@ -211,8 +199,14 @@ Scope {
                           .sort((a, b) => (a.pid || 0) - (b.pid || 0))
         for (let i = 0; i < fresh.length; i++)
             seq.of[(fresh[i].address || "").toLowerCase()] = ++seq.n
-        return list.slice().sort((a, b) => seq.of[(a.address || "").toLowerCase()]
-                                         - seq.of[(b.address || "").toLowerCase()])
+        const opened = (a, b) => seq.of[(a.address || "").toLowerCase()]
+                               - seq.of[(b.address || "").toLowerCase()]
+        if (WindowTracker.layout !== "scrolling") return list.slice().sort(opened)
+        return list.slice().sort((a, b) => {
+            if (!!a.floating !== !!b.floating) return a.floating ? 1 : -1
+            if (a.floating) return opened(a, b)
+            return (a.x - b.x) || (a.y - b.y) || opened(a, b)
+        })
     }
 
     // An axis-aligned outline with its corners rounded, as an SVG path for
@@ -316,7 +310,7 @@ Scope {
     onBarHoverChanged: barHover ? barGrace.stop() : barGrace.restart()
     Timer { id: barGrace; interval: 1000 }
     readonly property bool barBusy: root.batVisible || root.netVisible || root.btVisible
-        || root.audVisible || root.agentVisible || root.dispVisible
+        || root.audVisible || root.agentVisible || root.dispVisible || root.tsVisible
         || TodoState.open || GitaState.open || CalendarState.open || RemindersState.open || NotesState.open
         // EVE: her card, and the orb in FLIGHT — not the orb sitting in its
         // slot. That one can stay for hours now (a reply clicked away rests
@@ -433,7 +427,7 @@ Scope {
     // less power to more, so the row is a slider the eye can follow.
     readonly property var ppItems: [
         { glyph: "\u{F032A}", label: "Saver",   value: "power-saver" },
-        { glyph: "\u{F0F85}", label: "Balanced", value: "balanced" },
+        { glyph: "\u{F1396}", label: "Balanced", value: "balanced" },
         { glyph: "\u{F04C5}", label: "Perf",    value: "performance" }
     ]
     property string ppCurrent: ""
@@ -529,15 +523,10 @@ Scope {
         // for the same reason the re-read is: the script records what the
         // compositor SETTLED ON (click 1.75, land on 1.8), and 400ms earlier
         // that is still the old value.
-        if (root.dispPersistMon !== "") {
-            root.run(root.shq(root.sideScriptDir + "/persist-monitor-scale.sh")
-                     + " " + root.shq(root.dispPersistMon));
-            root.dispPersistMon = "";
-        }
+        // (Since 2026-11-18 dispSetScale runs persist-monitor-scale.sh itself,
+        // chained after monitors.py, so the write no longer waits on this
+        // tick. Opening the panel still never rewrites the profile.)
     } }
-    // Set by dispSetScale and nowhere else, so merely opening the panel — or
-    // any other reason to re-read monitors — never rewrites the profile.
-    property string dispPersistMon: ""
 
     // "" = follow whichever monitor is focused; otherwise the name picked in
     // the DISPLAYS list. Reset on close so the panel always opens pointing at
@@ -614,14 +603,21 @@ Scope {
     // missing with its own catch-alls ("preferred"/"auto"), which would quietly
     // re-pick the mode as a side effect of a scale click. Verified live on
     // eDP-1: 2 → 1.5 → 2 changed and restored the scale with the mode intact.
+    //
+    // Since 2026-11-18 the eval is scripts/monitors.py's, not this function's:
+    // Settings > Setup > Monitors keeps a per-monitor store that hyprland.lua
+    // reads, and a scale set here behind its back would be undone by the
+    // store's rule at the next reload. One writer. monitors.py does the same
+    // 1/120 arithmetic, hands Hyprland the mode and position verbatim as this
+    // did, and moves a screen arranged beside this one so the two still meet.
+    // persist-monitor-scale.sh runs AFTER it in the same shell, so it records
+    // the settled scale into hardware.env without racing the apply.
     function dispSetScale(m, v) {
         if (!m) return;
         v = root.dispCleanScale(m, v);
-        var mode = m.width + "x" + m.height + "@" + Number(m.refreshRate).toFixed(2);
-        var lua = "hl.monitor({ output = '" + m.name + "', mode = '" + mode + "', " +
-                  "position = '" + m.x + "x" + m.y + "', scale = " + v + " })";
-        root.run("hyprctl eval " + root.shq(lua));
-        root.dispPersistMon = m.name;
+        root.run(root.shq(root.sideScriptDir + "/monitors.py") + " set " + root.shq(m.name)
+                 + " SCALE " + root.shq(String(v)) + " >/dev/null 2>&1; "
+                 + root.shq(root.sideScriptDir + "/persist-monitor-scale.sh") + " " + root.shq(m.name));
         dispMonReapply.restart();
     }
 
@@ -703,6 +699,8 @@ Scope {
     property bool btVisible:  false
     property bool audVisible: false
     property bool agentVisible: false
+    property bool tsVisible: false
+    Binding { target: TailscaleState; property: "open"; value: root.tsVisible }
 
     // The todo list (Todo.qml) shares the centre island with jarvis: a jarvis
     // card arriving closes it (TodoState.show() does the reverse), and opening
@@ -775,13 +773,14 @@ Scope {
     function closePanels() {
         root.batVisible = false;
         root.netVisible = false; root.btVisible = false; root.audVisible = false;
-        root.agentVisible = false; root.dispVisible = false;
+        root.agentVisible = false; root.dispVisible = false; root.tsVisible = false;
     }
     function panelOpen(which) {
         return which === "bat" ? root.batVisible : which === "net" ? root.netVisible
              : which === "bt"  ? root.btVisible  : which === "aud" ? root.audVisible
              : which === "agent" ? root.agentVisible
-             : which === "disp" ? root.dispVisible : false;
+             : which === "disp" ? root.dispVisible
+             : which === "ts" ? root.tsVisible : false;
     }
     function togglePanel(which) {
         var wasOpen = root.panelOpen(which);
@@ -793,6 +792,7 @@ Scope {
         else if (which === "aud") root.audVisible = true;
         else if (which === "agent") root.agentVisible = true;
         else if (which === "disp") root.dispVisible = true;
+        else if (which === "ts") root.tsVisible = true;
     }
 
     //========================================================================//
@@ -906,8 +906,7 @@ Scope {
             root.wifiIp      = kv["ip"] || "";
             root.wifiGw      = kv["gw"] || "";
             root.wifiRate    = kv["rate"] || "";
-            var mhz = parseInt(kv["freq"]) || 0;
-            root.wifiBand = mhz >= 5900 ? "6 GHz" : mhz >= 4900 ? "5 GHz" : mhz > 0 ? "2.4 GHz" : "";
+            root.wifiBand = root.wifiBandOf(parseInt(kv["freq"]));
 
             var rx = parseFloat(kv["rx"]), tx = parseFloat(kv["tx"]);
             var now = Date.now();
@@ -975,12 +974,13 @@ Scope {
         } }
     }
 
+    function wifiBandOf(mhz) { return mhz >= 5900 ? "6 GHz" : mhz >= 4900 ? "5 GHz" : mhz > 0 ? "2.4 GHz" : ""; }
     Process {
         id: wifiListProc
         // SSID goes last in the -f list so nmSplit() can keep any ':' it
         // contains (see nmSplit's comment).
         command: ["bash", "-c",
-            "nmcli -t -f IN-USE,SIGNAL,SECURITY,SSID dev wifi list 2>/dev/null"]
+            "nmcli -t -f IN-USE,SIGNAL,SECURITY,FREQ,SSID dev wifi list 2>/dev/null"]
         stdout: StdioCollector { onStreamFinished: {
             var scanned = (this.text || "").split("\n");
             var known = root.wifiProfiles;
@@ -988,8 +988,8 @@ Scope {
             var seen = {}, out = [];
             for (var i = 0; i < scanned.length; i++) {
                 if (scanned[i].trim() === "") continue;
-                var f = root.nmSplit(scanned[i], 4);
-                var ssid = f[3] || "";
+                var f = root.nmSplit(scanned[i], 5);
+                var ssid = f[4] || "";
                 if (ssid === "") continue;                  // hidden network, nothing to click
                 var sig = parseInt(f[1]) || 0;
                 // The same SSID shows up once per BSSID (mesh / band-steering);
@@ -1001,6 +1001,7 @@ Scope {
                 seen[ssid] = out.length;
                 out.push({ ssid: ssid, signal: sig,
                            secure: (f[2] || "").trim() !== "",
+                           sec: (f[2] || "").trim(), band: root.wifiBandOf(parseInt(f[3])),
                            known: known[ssid] !== undefined,
                            active: f[0] === "*" });
             }
@@ -1030,30 +1031,6 @@ Scope {
     }
     // Backstop only; closing the panel stops scanning anyway.
     Timer { id: wifiScanStop; interval: 120000; onTriggered: root.wifiSetScanning(false) }
-
-    // Split into the two rendered sections here rather than inferring group
-    // boundaries while walking a single list — wifiNets is ordered by signal,
-    // not grouped by `known`, so a per-row "did the flag change since the
-    // previous row" test emitted a fresh heading every time the two kinds
-    // interleaved, which is why both headings appeared more than once.
-    readonly property var wifiKnown: {
-        var o = [], n = root.wifiNets;
-        for (var i = 0; i < n.length; i++) if (n[i].known) o.push(n[i]);
-        return o;
-    }
-    readonly property var wifiOther: {
-        var o = [], n = root.wifiNets;
-        for (var i = 0; i < n.length; i++) {
-            if (n[i].known) continue;
-            // Only while a scan is running — except a network already being
-            // connected to or prompting for a password, which must stay put or
-            // its row (and the prompt attached to it) would vanish mid-flow.
-            if (!root.wifiScanning && n[i].ssid !== root.wifiBusySsid
-                && n[i].ssid !== root.wifiPromptSsid) continue;
-            o.push(n[i]);
-        }
-        return o;
-    }
 
     // Connect / disconnect / forget all land here so the panel can show a
     // spinner on the row and surface nmcli's own error text on failure.
@@ -1121,7 +1098,7 @@ Scope {
     function wifiFriendlyError(raw) {
         if (!raw || raw === "") return "";
         var e = String(raw).replace(/^Error: */, "");
-        if (/Secrets were required|no secrets provided|802-1X supplicant/i.test(e)) return "Incorrect password";
+        if (/Secrets were required|no secrets provided|802-1X supplicant/i.test(e)) return "Incorrect password — check it and try again";
         if (/No network with SSID/i.test(e))     return "Network not found — scan again";
         if (/Timeout expired|timed out/i.test(e)) return "Timed out — the network did not respond";
         if (/not authorized|not permitted/i.test(e)) return "Not permitted";
@@ -1330,6 +1307,9 @@ Scope {
         refresh:  String.fromCodePoint(0xf0450),   // md-refresh
         monitor:  String.fromCodePoint(0xf0379),   // md-monitor (external display)
         book:     String.fromCodePoint(0xf05da),   // md-book_open_page_variant (the Gita)
+        vpn:      String.fromCodePoint(0xf0582),   // md-vpn (Tailscale)
+        copy:     String.fromCodePoint(0xf018f),   // md-content_copy
+        download: String.fromCodePoint(0xf01da),   // md-download
         check:    String.fromCodePoint(0xf012c),   // md-check   (selected display)
         plus:     String.fromCodePoint(0xf0415)    // md-plus    (add a reminder)
     })
@@ -1506,11 +1486,22 @@ Scope {
         var e = String(raw);
         if (/Authentication(Failed|Rejected|Canceled)/.test(e))
             return "Device refused pairing — hold its pairing button until it flashes, then try again";
+        // Two attempts at once: "InProgress br-connection-busy".
+        if (/InProgress|connection-busy|already in progress/i.test(e))
+            return "Already connecting — give it a few seconds, then try again";
+        if (/connection-refused/.test(e))
+            return "The device refused — it may be connected to something else";
+        if (/profile-unavailable/.test(e))
+            return "Nothing to connect to — the device offers no profile this machine can use";
+        if (/key-missing/.test(e))
+            return "Pairing is out of date — forget the device and pair it again";
+        if (/not-powered/.test(e))
+            return "Bluetooth is off — turn it on and try again";
         if (/AuthenticationTimeout/.test(e))
             return "Pairing timed out — put the device in pairing mode and try again";
         if (/page-timeout|Host is down|ConnectionAttemptFailed/.test(e))
             return "Device not responding — is it on and in range?";
-        if (/abort-by-local|Operation already in progress/.test(e))
+        if (/abort-by-local/.test(e))
             return "Connection interrupted — try again";
         if (/not available|Does Not Exist|NotAvailable/.test(e))
             return "Device is out of range — scan again";
@@ -1518,6 +1509,9 @@ Scope {
             return "Device busy — try again in a moment";
         if (/NotReady|Resource Not Ready/.test(e))
             return "Adapter not ready";
+        // Any other br-/le-connection-* code: nothing in it is for a person.
+        if (/(^|\W)(br|le)-connection-/.test(e))
+            return "Couldn't connect — try again in a moment";
         return e.replace(/^Failed to \w+: */, "").replace(/^org\.bluez\.Error\./, "");
     }
 
@@ -1691,6 +1685,8 @@ Scope {
         enabled: root.audVisible && root.audSource !== null
     }
 
+    readonly property real audMicLevel: audMicPeak.peak
+
     function audNodeLabel(n) {
         if (!n) return "";
         if (n.nickname && n.nickname !== "") return n.nickname;
@@ -1850,12 +1846,12 @@ Scope {
 
     // A first run has no record, so the panel would open onto nothing. Pull one
     // as soon as an agent appears rather than waiting for the 15-minute tick.
-    // And when the last agent exits the icon leaves the bar, so the dropdown
-    // must not be left hanging off a button that is no longer there.
-    onAgentRunningChanged: {
-        if (root.agentRunning) root.agentRefresh("normal");
-        else root.agentVisible = false;
-    }
+    // When the last agent exits the panel used to be closed here, because its
+    // icon left the bar with it. Since 2026-11-17 the icon moves into the
+    // volume/display drawer instead (Ahaan: "if I wanna check my usage I'm
+    // not able to"), and an open panel pins that drawer open, so the panel
+    // stays where it is with its button still under it.
+    onAgentRunningChanged: if (root.agentRunning) root.agentRefresh("normal");
 
     // The live set is half of what decides who gets a tab (see agentHasData),
     // so the tab strip has to be rebuilt when an agent starts or stops, not
@@ -2025,7 +2021,10 @@ Scope {
         if (JSON.stringify(envs) !== JSON.stringify(root.agentAccountEnv)) root.agentAccountEnv = envs;
         // Stable order, so the tab you picked stays where it was across a
         // refresh that rewrote the records in a different order.
-        out.sort(function (a, b) { return a.name.localeCompare(b.name); });
+        // Ahaan's order (2026-11-26); an agent not named here follows, by name.
+        var order = ["claude", "codex", "agy"];
+        var rank = function (id) { var k = order.indexOf(id); return k < 0 ? order.length : k; };
+        out.sort(function (a, b) { return rank(a.id) - rank(b.id) || a.name.localeCompare(b.name); });
         root.agents = out;
         if (root.agentIndex >= out.length) root.agentIndex = 0;
         root.agentRestorePick();
@@ -2102,7 +2101,7 @@ Scope {
         return acct.home !== "" && root.agentLiveHomes[agentId + "\t" + acct.home] === true;
     }
 
-    // Which subscription the panel opens on. The tabs sort by name, so with
+    // Which subscription the panel opens on. The tab order is fixed, so with
     // claude and codex both on record, index 0 is Claude Code whether or not it
     // is the one running — which is how the panel came to answer "who is
     // running?" with an agent that was not. Moves only when the current tab is
@@ -2139,6 +2138,13 @@ Scope {
     // `2>/dev/null` sits before the `<` so a pid that exits between pgrep and
     // the read fails silently; it then prints with an empty dir and counts as
     // the default account for one tick, which is harmless.
+    //
+    // A process with the argument `app-server` is not a session. Codex 0.172
+    // leaves a managed daemon and its updater running after the terminal is
+    // closed, both named codex, so the card read ACTIVE for good (Ahaan,
+    // 2026-11-26); the collector's own limits probe is an app-server too. Nor is
+    // one with `/usage`: agy's collector runs `agy -p /usage` for 9 s, which
+    // would light the bar icon on every refresh.
     Process {
         id: agentLiveProc
         command: ["bash", "-c",
@@ -2147,7 +2153,9 @@ Scope {
                 var read = env === "" ? ""
                     : "while IFS= read -r -d '' kv; do case $kv in " + env + "=*) v=${kv#*=};; esac; done 2>/dev/null </proc/$p/environ; "
                       + "[ -n \"$v\" ] && v=$(readlink -f -- \"$v\"); ";
-                return "for p in $(pgrep -x " + root.shq(id) + "); do v=; " + read
+                return "for p in $(pgrep -x " + root.shq(id) + "); do v=; d=; "
+                     + "while IFS= read -r -d '' a; do case $a in app-server|/usage) d=1;; esac; done 2>/dev/null </proc/$p/cmdline; "
+                     + "[ -n \"$d\" ] && continue; " + read
                      + "printf '%s\\t%s\\n' " + root.shq(id) + " \"$v\"; done";
             }).join("; ") + (root.agentProbeIds.length > 0 ? "; true" : "true")]
         stdout: StdioCollector { onStreamFinished: {
@@ -2793,6 +2801,37 @@ Scope {
         target: "panel"
         function toggle(which: string): void { root.togglePanel(which); }
         function close(): void { root.closePanels(); }
+        // Opens a network's or a Bluetooth device's details by name ("" closes
+        // them), and starts or stops a scan, for the same no-pointer reason.
+        function select(which: string, name: string): void {
+            if (which === "net") root.wifiMenuSsid = name;
+            else if (which === "bt") {
+                var d = root.btAllDevices.find(x => root.btLabel(x) === name);
+                root.btMenuPath = d ? d.dbusPath : "";
+            }
+        }
+        function scan(which: string, on: bool): void {
+            if (which === "net") root.wifiSetScanning(on); else if (which === "bt") root.btSetScanning(on);
+        }
+    }
+
+    // The Tailscale dropdown without a mouse, as for display.
+    IpcHandler {
+        target: "tailscale"
+        function open(): void { root.closePanels(); root.tsVisible = true; }
+        function close(): void { root.tsVisible = false; }
+        function toggle(): void { root.togglePanel("ts"); }
+        // Expands a device's row by name; "" collapses it.
+        function select(name: string): void {
+            var p = TailscaleState.peers.find(x => x.name === name);
+            TailscaleState.menuId = p ? p.id : "";
+        }
+        function ping(): void { TailscaleState.probe(TailscaleState.peers.map(p => p.ip)); }
+        // One "name state" line per device, as drawn.
+        function list(): string {
+            return TailscaleState.peers.map(p => p.name + " " + TailscaleState.state(p)
+                                                 + " " + TailscaleState.sub(p) + " " + TailscaleState.latency(p)).join("\n");
+        }
     }
 
     IpcHandler {
@@ -2808,9 +2847,11 @@ Scope {
     // is what makes a repo instance testable per step 2 of CLAUDE.md.
     IpcHandler {
         target: "agents"
-        function open(): void { root.closePanels(); root.agentVisible = root.agentRunning; }
+        // Not gated on agentRunning any more: with no agent up the icon lives
+        // in the drawer, and the panel still has the usage to show (2026-11-17).
+        function open(): void { root.closePanels(); root.agentVisible = true; }
         function close(): void { root.agentVisible = false; }
-        function toggle(): void { if (root.agentRunning) root.togglePanel("agent"); }
+        function toggle(): void { root.togglePanel("agent"); }
         function refresh(): void { root.agentRefresh("force"); }
         // Cycles subscriptions. A no-op with one agent, which is the common case.
         function next(): void {
@@ -3060,12 +3101,16 @@ Scope {
             property real a: 0.18
             property real base: 0.18
         }
-        SequentialAnimation {
-            running: bring.charging
-            loops: Animation.Infinite
-            onStopped: track.a = track.base
-            NumberAnimation { target: track; property: "a"; from: 0.18; to: 0.45; duration: 900; easing.type: Easing.InOutSine }
-            NumberAnimation { target: track; property: "a"; from: 0.45; to: 0.18; duration: 900; easing.type: Easing.InOutSine }
+        // On a 100 ms clock, not a NumberAnimation: an animation redraws the
+        // WHOLE bar window every display frame (120 Hz here) for as long as
+        // the charger is in, 13% of a core (measured 2026-11-25). The same
+        // 1.8 s sine in 18 steps of at most 0.05 alpha looks the same.
+        Timer {
+            property int tick: 0
+            interval: 100; repeat: true
+            running: bring.charging && bring.visible
+            onRunningChanged: if (!running) { tick = 0; track.a = track.base }
+            onTriggered: { tick = (tick + 1) % 18; track.a = 0.315 - 0.135 * Math.cos(tick / 18 * 2 * Math.PI) }
         }
 
         HoverHandler { id: hover }
@@ -3271,7 +3316,18 @@ Scope {
         // always-on strip needed an edge below the focused window's border —
         // measurements are in Theme.qml.
         border.color: edgeColor
-        implicitWidth: vert ? stripW + extraW
+        // On a side bar the panel stands sideGap off the bar's line, joined
+        // to the column by a neck as tall as the column (sidePaths). Flush
+        // with the line, a panel taller than the column ran its edge along
+        // the next island's and the two outlines read as one (Ahaan's
+        // screenshot, 2026-11-15, music open on a left bar: "touches the
+        // other islands ... leave a small gap"). The 5 px is the islands'
+        // own inset from the screen edge. It grows with the first 5 px of
+        // extraW, so a closed island is exactly the column again. Not on a
+        // full-length bar: there the panel joins the strip's line, and the
+        // islands above and below are inside the strip.
+        readonly property real sideGap: vert && !root.barFull ? Math.min(5, extraW) : 0
+        implicitWidth: vert ? stripW + sideGap + extraW
                             : Math.max(rowInner.implicitWidth + 14, extraW)   // padding:7px  (7*2)
         implicitHeight: vert ? Math.max(rowH, extraH) : rowH + extraH
 
@@ -3381,19 +3437,33 @@ Scope {
         readonly property var sidePaths: {
             if (!vert) return { fill: "", line: "" }
             const h = bw / 2, S = stripW
-            const L = h, J = S - h, R = width - h
+            // J is the panel's inner edge: sideGap past the column's, and
+            // the column reaches out to it between cT and cB — the neck.
+            const L = h, J = S + sideGap - h, R = width - h
             let cT = colY + h, cB = colY + rowH - h
             let pT = panelY + h, pB = panelY + panelH - h
             // A small step reads as a notch, however it is rounded: two arcs
             // of a few px each (Ahaan's screenshot, a right bar with EVE's
             // card ~6 px taller than the column: "not a smooth edge ... the
             // top bar expand ... a straight line ... also fine by me"). So
-            // under 12 px the shorter shape is drawn out to the taller's
-            // edge, one straight line, as on top; from 12 to 24 the step
-            // comes back at twice the rate, so an animating panel never
-            // jumps; past 24 it is the real step with full-size curves.
+            // under 24 px — a corner plus a curve, the least a step can be
+            // drawn in cleanly — the shorter shape is drawn out to the
+            // taller's edge, one straight line, as on top. From 24 to 28
+            // the step comes back at seven times the rate, so an animating
+            // panel never jumps; past 28 it is the real step with full-size
+            // curves.
+            //
+            // The flat zone was 12 px, with the ramp over 12-24, until
+            // 2026-11-15: a panel RESTING in the ramp kept a step of a few
+            // px. Ahaan's screenshot, the reminder box on a left bar whose
+            // column carries the media waveform: "a very slight inward
+            // shift in the expansion ... no shift, straight out". The column
+            // is about the reminder panel's height there, and the panel
+            // grows a row per reminder, so which zone it rests in depends on
+            // the count. Four px of ramp is still a jump-free slope, and
+            // short enough that a resting height rarely lands on it.
             if (panelOn && !root.barFull) {
-                const soft = d => d < 12 ? 0 : d < 24 ? (d - 12) * 2 : d
+                const soft = d => d < 24 ? 0 : d < 28 ? (d - 24) * 7 : d
                 const sT = cT - pT   // > 0: the panel rises above the column
                 if (sT > 0) cT = pT + soft(sT); else pT = cT + soft(-sT)
                 const sB = pB - cB   // > 0: the panel hangs below it
@@ -3404,7 +3474,7 @@ Scope {
             if (!root.barFull) {
                 const pts = panelOn
                     ? [[L, cT], [J, cT], [J, pT], [R, pT], [R, pB], [J, pB], [J, cB], [L, cB]]
-                    : [[L, cT], [J, cT], [J, cB], [L, cB]]
+                    : [[L, cT], [S - h, cT], [S - h, cB], [L, cB]]
                 const p = root.roundPath(pts, true, rv, rc, mir)
                 return { fill: p, line: p }
             }
@@ -3442,698 +3512,11 @@ Scope {
         }
         Item {
             id: below
-            x: isl.vert && root.barPos === "left" ? isl.stripW : 0
+            x: isl.vert && root.barPos === "left" ? isl.stripW + isl.sideGap : 0
             y: isl.vert ? isl.panelY : isl.rowH
-            width: isl.vert ? Math.max(0, isl.width - isl.stripW) : isl.width
+            width: isl.vert ? Math.max(0, isl.width - isl.stripW - isl.sideGap) : isl.width
             height: isl.vert ? isl.panelH : Math.max(0, isl.height - isl.rowH)
             clip: true
-        }
-    }
-
-    // Slider styled like your swaync trough/highlight (accent = @color9).
-    // Custom slider (handles its own mouse events so nothing can swallow the drag).
-    // Styled like your swaync trough/highlight (accent = @color9).
-    component ThemedSlider: Item {
-        id: sl
-        property real from: 0
-        property real to: 100
-        property real value: 0
-        property bool pressed: slMouse.pressed
-        signal moved()
-
-        implicitHeight: 18
-        Layout.preferredHeight: 18
-
-        function frac() { return (sl.to > sl.from) ? (sl.value - sl.from) / (sl.to - sl.from) : 0; }
-
-        Rectangle {                                         // trough
-            id: track
-            anchors.verticalCenter: parent.verticalCenter
-            width: parent.width; height: 6; radius: 3
-            color: root.alpha(root.col7, 0.2)
-            Rectangle {                                     // highlight
-                width: track.width * sl.frac(); height: parent.height
-                radius: 3; color: root.ncAccent
-            }
-        }
-        Rectangle {                                         // handle
-            width: 16; height: 16; radius: 8; color: root.ncAccent
-            anchors.verticalCenter: parent.verticalCenter
-            x: (sl.width - width) * sl.frac()
-        }
-        MouseArea {
-            id: slMouse
-            anchors.fill: parent
-            preventStealing: true
-            function apply(mx) {
-                var f = Math.max(0, Math.min(1, mx / sl.width));
-                sl.value = sl.from + f * (sl.to - sl.from);
-                sl.moved();
-            }
-            onPressed: (e) => apply(e.x)
-            onPositionChanged: (e) => { if (pressed) apply(e.x); }
-        }
-    }
-
-
-    //---- shared chrome for the wifi / bluetooth / audio dropdowns ----------
-    // All three reuse the battery panel's visual language: rounded boxes with
-    // a 1.5px ncText-tinted border, ncAccent for the "on"/selected state.
-
-    // Pill switch. Rounded-rect (not a circle) so it sits in the same family
-    // as the battery panel's profile buttons rather than looking like a stray
-    // Material control.
-    component ThemedToggle: Rectangle {
-        id: tog
-        property bool checked: false
-        signal toggled(bool value)
-
-        implicitWidth: 46
-        implicitHeight: 26
-        radius: 9
-        color: tog.checked ? root.ncAccent
-               : (togHover.hovered ? root.alpha(root.col7, 0.18) : root.alpha(root.col7, 0.08))
-        border.width: 1.5
-        border.color: root.alpha(root.ncText, tog.checked ? 0.9 : 0.5)
-        Behavior on color { ColorAnimation { duration: 160 } }
-
-        HoverHandler { id: togHover }
-
-        Rectangle {
-            width: tog.height - 9
-            height: width
-            radius: 6
-            y: 4.5
-            x: tog.checked ? tog.width - width - 4.5 : 4.5
-            color: tog.checked ? root.contrastText(root.ncAccent) : root.alpha(root.ncText, 0.8)
-            Behavior on x { NumberAnimation { duration: 170; easing.type: Easing.OutCubic } }
-            Behavior on color { ColorAnimation { duration: 160 } }
-        }
-        MouseArea { anchors.fill: parent; onClicked: tog.toggled(!tog.checked) }
-    }
-
-    // Square icon button — the "advanced settings" affordance in each panel
-    // header, which hands off to the TUI that owns the domain for real
-    // (impala / bluetui / wiremix).
-    component PanelIconBtn: Rectangle {
-        id: pib
-        property string glyph: ""
-        property bool spinning: false
-        signal clicked()
-
-        implicitWidth: 30
-        implicitHeight: 26
-        radius: 9
-        color: pibHover.hovered ? root.alpha(root.ncAccent, 0.28) : root.alpha(root.col7, 0.08)
-        border.width: 1.5
-        border.color: root.alpha(root.ncText, 0.6)
-        Behavior on color { ColorAnimation { duration: 160 } }
-
-        HoverHandler { id: pibHover }
-        Text {
-            id: pibIcon
-            anchors.centerIn: parent
-            text: pib.glyph
-            color: root.ncText
-            font.family: root.ncFont
-            font.pixelSize: root.ns(12)
-            RotationAnimation on rotation {
-                running: pib.spinning
-                from: 0; to: 360
-                duration: 1200
-                loops: Animation.Infinite
-            }
-        }
-        onSpinningChanged: if (!pib.spinning) pibIcon.rotation = 0
-        MouseArea { anchors.fill: parent; onClicked: pib.clicked() }
-    }
-
-    // Small labelled button used by the bluetooth device context menu.
-    component PanelTextBtn: Rectangle {
-        id: ptb
-        property string label: ""
-        property bool accent: false
-        // Overridable so a button nested in an accent-filled row can sit on a
-        // darker surface instead of vanishing into it.
-        property color surface:      root.alpha(root.col7, 0.08)
-        property color surfaceHover: root.alpha(root.col7, 0.18)
-        property color outline:      root.alpha(root.ncText, 0.6)
-        property color textColor:    root.ncText
-        signal clicked()
-
-        Layout.fillWidth: true
-        Layout.preferredHeight: 30
-        radius: 10
-        color: ptb.accent ? root.ncAccent
-               : (ptbHover.hovered ? ptb.surfaceHover : ptb.surface)
-        border.width: 1.5
-        border.color: ptb.accent ? root.alpha(root.ncText, 0.9) : ptb.outline
-        HoverHandler { id: ptbHover }
-        Text {
-            anchors.centerIn: parent
-            text: ptb.label
-            color: ptb.accent ? root.contrastText(root.ncAccent) : ptb.textColor
-            font.family: root.ncFont
-            font.pixelSize: root.ns(10)
-            font.weight: ptb.accent ? Font.DemiBold : Font.Normal
-        }
-        MouseArea { anchors.fill: parent; onClicked: ptb.clicked() }
-    }
-
-    // "KNOWN NETWORKS" / "OUTPUT" / "PAIRED" — the small all-caps section
-    // caption, and the value readout that sits opposite it.
-    //
-    // The size lives HERE, not on the call sites, which used to repeat a
-    // literal `font.pixelSize: 14` thirteen times over. ns(11) is 12px at the
-    // current ncScale — the size Ahaan settled on — and writing it through ns()
-    // keeps it moving with the panel text knob instead of pinning it to a raw
-    // pixel count.
-    //
-    // Every panel that has captions uses this and nothing overrides it, the
-    // agents panel included. The notification center is untouched by any of it: it
-    // has no SectionLabel at all, its headings are plain Text with their own
-    // sizes.
-    component SectionLabel: Text {
-        color: root.alpha(root.ncText, 0.5)
-        font.family: root.ncFont
-        font.pixelSize: root.ns(11)
-        font.weight: Font.DemiBold
-    }
-
-    component PanelDivider: Rectangle {
-        Layout.fillWidth: true
-        implicitHeight: 1
-        color: root.alpha(root.ncText, 0.18)
-    }
-
-    // One selectable row in a list (a network, a bluetooth device, an audio
-    // device). `active` is the selected/connected state, `busy` swaps the
-    // trailing slot for a spinner while an action is in flight.
-    // One selectable row in a list (a network, a bluetooth device, an audio
-    // device). `active` is the selected/connected state, `busy` swaps the
-    // trailing slot for a spinner while an action is in flight.
-    //
-    // Anything declared inside a PanelRow becomes its expanded content: it is
-    // laid out *within the row's own box*, which grows to fit, rather than
-    // appearing as a separate card below the row.
-    component PanelRow: Rectangle {
-        id: prow
-        property string glyph: ""
-        property string label: ""
-        property string sub: ""
-        property string trailGlyph: ""
-        property string trailText: ""
-        property bool active: false
-        property bool busy: false
-        property bool expanded: false
-        property bool hovered: rowHover.hovered
-        default property alias expandedData: extraCol.data
-        signal clicked()
-        signal rightClicked()
-
-        readonly property int headerHeight: prow.sub !== "" ? 52 : 38
-
-        Layout.fillWidth: true
-        // Driven through Layout.preferredHeight, not implicitHeight: inside a
-        // ColumnLayout the layout engine sets the item's height from the
-        // preferred value, so a Behavior on implicitHeight never gets to
-        // interpolate - the row simply snapped to its new size.
-        readonly property int targetHeight: prow.headerHeight
-                                            + (prow.expanded ? extraCol.implicitHeight + 10 : 0)
-        // The animation runs on this plain property, and the layout is bound to
-        // it. A Behavior cannot be attached to an attached property, so
-        // `Behavior on Layout.preferredHeight` silently does nothing - the row
-        // just snapped to its new size (confirmed by watching a deliberately
-        // 5s-long expansion complete instantly).
-        property real animHeight: prow.targetHeight
-        Behavior on animHeight { NumberAnimation { duration: 180; easing.type: Easing.OutCubic } }
-        implicitHeight: prow.animHeight
-        Layout.preferredHeight: prow.animHeight
-        // Content is clipped to the box so it slides out from under the header
-        // as the row grows, instead of overflowing during the animation.
-        clip: true
-
-        radius: 10
-        // Solid accent fill when selected, matching the battery panel's active
-        // power-profile button — not a low-alpha wash over the background.
-        color: prow.active ? root.ncAccent
-               : (rowHover.hovered ? root.alpha(root.col7, 0.16) : root.alpha(root.col7, 0.05))
-        readonly property color fg: prow.active ? root.contrastText(root.ncAccent) : root.ncText
-        // Surfaces for anything nested inside an expanded row. On a normal row
-        // that is a faint light wash over the panel; on the *connected* row the
-        // backdrop is the solid accent fill, where the same wash all but
-        // disappears - so there it darkens instead, keeping the nested controls
-        // reading as controls.
-        readonly property color innerBg:      prow.active ? root.alpha(root.colBg, 0.55) : root.alpha(root.col7, 0.08)
-        readonly property color innerBgHover: prow.active ? root.alpha(root.colBg, 0.72) : root.alpha(root.col7, 0.18)
-        readonly property color innerBorder:  prow.active ? root.alpha(prow.fg, 0.55)    : root.alpha(root.ncText, 0.5)
-        border.width: 1.5
-        border.color: root.alpha(root.ncText, prow.active ? 0.85 : 0.32)
-        Behavior on color { ColorAnimation { duration: 140 } }
-
-        // Hover and click belong to the header strip only — with expanded
-        // content living inside the same box, a fill-parent MouseArea would
-        // swallow clicks meant for the password field and the buttons.
-        Item {
-            id: headerArea
-            anchors { top: parent.top; left: parent.left; right: parent.right }
-            height: prow.headerHeight
-
-            HoverHandler { id: rowHover }
-
-            RowLayout {
-                anchors.fill: parent
-                anchors.leftMargin: 10
-                anchors.rightMargin: 10
-                spacing: 9
-
-                Text {
-                    text: prow.glyph
-                    color: prow.fg
-                    font.family: root.ncFont
-                    font.pixelSize: root.ns(12)
-                }
-                ColumnLayout {
-                    Layout.fillWidth: true
-                    spacing: 4
-                    Text {
-                        Layout.fillWidth: true
-                        text: prow.label
-                        color: prow.fg
-                        font.family: root.ncFont
-                        font.pixelSize: root.ns(11)
-                        font.weight: prow.active ? Font.DemiBold : Font.Normal
-                        elide: Text.ElideRight
-                    }
-                    Text {
-                        Layout.fillWidth: true
-                        visible: prow.sub !== ""
-                        text: prow.sub
-                        color: prow.active ? root.alpha(prow.fg, 0.75) : root.alpha(root.ncText, 0.55)
-                        font.family: root.ncFont
-                        font.pixelSize: root.ns(9)
-                        elide: Text.ElideRight
-                    }
-                }
-                Text {
-                    visible: prow.trailText !== "" && !prow.busy
-                    text: prow.trailText
-                    color: prow.active ? root.alpha(prow.fg, 0.8) : root.alpha(root.ncText, 0.65)
-                    font.family: root.ncFont
-                    font.pixelSize: root.ns(11)
-                }
-                Text {
-                    visible: prow.trailGlyph !== "" && !prow.busy
-                    text: prow.trailGlyph
-                    color: prow.active ? prow.fg : root.alpha(root.ncText, 0.6)
-                    font.family: root.ncFont
-                    font.pixelSize: root.ns(11)
-                }
-                Text {                                   // in-flight spinner
-                    visible: prow.busy
-                    text: root.g.loading
-                    color: prow.fg
-                    font.family: root.ncFont
-                    font.pixelSize: root.ns(12)
-                    RotationAnimation on rotation {
-                        running: prow.busy
-                        from: 0; to: 360
-                        duration: 900
-                        loops: Animation.Infinite
-                    }
-                }
-            }
-
-            MouseArea {
-                anchors.fill: parent
-                acceptedButtons: Qt.LeftButton | Qt.RightButton
-                onClicked: (e) => e.button === Qt.RightButton ? prow.rightClicked() : prow.clicked()
-            }
-        }
-
-        ColumnLayout {
-            id: extraCol
-            anchors { top: headerArea.bottom; left: parent.left; right: parent.right }
-            anchors.leftMargin: 10
-            anchors.rightMargin: 10
-            spacing: 6
-            // Fades with the growth rather than appearing the instant the row
-            // starts expanding. Kept "visible" until the fade finishes so it
-            // does not vanish mid-collapse.
-            opacity: prow.expanded ? 1 : 0
-            visible: opacity > 0.01
-            Behavior on opacity { NumberAnimation { duration: 180; easing.type: Easing.OutCubic } }
-        }
-    }
-
-    // One wi-fi network. The context menu and the password prompt both open
-    // inside this row's own box rather than as separate cards beneath it.
-    component WifiNetworkRow: PanelRow {
-        id: wnr
-        property var net: null
-        readonly property string ssid: wnr.net ? wnr.net.ssid : ""
-        readonly property bool prompting: wnr.ssid !== "" && root.wifiPromptSsid === wnr.ssid
-        readonly property bool menuOpen: wnr.ssid !== "" && root.wifiMenuSsid === wnr.ssid
-
-        glyph: root.wifiIcon(wnr.net ? wnr.net.signal : 0)
-        label: wnr.ssid
-        sub: (wnr.net && wnr.net.active) ? "Connected" : ""
-        active: wnr.net && wnr.net.active
-        busy: root.wifiBusySsid === wnr.ssid
-        trailText: (wnr.net ? wnr.net.signal : 0) + "%"
-        trailGlyph: (wnr.net && wnr.net.secure) ? root.g.lock : ""
-        expanded: wnr.menuOpen || wnr.prompting
-
-        onClicked: {
-            if (!wnr.net) return;
-            root.wifiMenuSsid = ""; root.wifiPwSsid = ""; root.wifiPwText = "";
-            if (wnr.net.active) { root.wifiDisconnect(); return; }
-            // A saved profile already holds the PSK, so only a brand-new
-            // secured network needs to ask for one.
-            if (wnr.net.secure && !wnr.net.known) {
-                root.wifiPromptError = ""; root.wifiPromptText = "";
-                root.wifiPromptReveal = false; root.wifiPromptSsid = wnr.ssid;
-            }
-            else root.wifiConnect(wnr.ssid, "");
-        }
-        // Only saved networks have anything to offer here — there is no
-        // password to reveal and nothing to forget for an unknown one.
-        onRightClicked: {
-            if (!wnr.net || !wnr.net.known) return;
-            root.wifiPwSsid = ""; root.wifiPwText = "";
-            root.wifiMenuSsid = wnr.menuOpen ? "" : wnr.ssid;
-        }
-
-        // ---------- context menu ----------
-        RowLayout {
-            Layout.fillWidth: true
-            spacing: 8
-            visible: wnr.menuOpen
-
-            PanelTextBtn {
-                label: "Forget"
-                surface: wnr.innerBg; surfaceHover: wnr.innerBgHover
-                outline: wnr.innerBorder; textColor: wnr.fg
-                onClicked: root.wifiForget(wnr.ssid)
-            }
-            PanelTextBtn {
-                label: root.wifiPwSsid === wnr.ssid ? "Hide Password" : "Show Password"
-                surface: wnr.innerBg; surfaceHover: wnr.innerBgHover
-                outline: wnr.innerBorder; textColor: wnr.fg
-                onClicked: root.wifiTogglePassword(wnr.ssid)
-            }
-        }
-
-        // ---------- revealed password (selectable, so it can be copied) ------
-        Rectangle {
-            Layout.fillWidth: true
-            Layout.preferredHeight: 34
-            radius: 10
-            color: wnr.innerBg
-            border.width: 1.5
-            border.color: wnr.innerBorder
-            visible: wnr.menuOpen && root.wifiPwSsid === wnr.ssid
-
-            TextInput {
-                anchors.fill: parent
-                anchors.leftMargin: 10
-                anchors.rightMargin: 10
-                verticalAlignment: TextInput.AlignVCenter
-                text: root.wifiPwText
-                readOnly: true
-                selectByMouse: true
-                color: wnr.fg
-                selectionColor: root.alpha(root.ncAccent, 0.6)
-                font.family: root.ncFont
-                font.pixelSize: root.ns(11)
-                clip: true
-            }
-        }
-
-        // ---------- password prompt ----------
-        Rectangle {
-            Layout.fillWidth: true
-            Layout.preferredHeight: 38
-            visible: wnr.prompting
-            radius: 10
-            color: wnr.innerBg
-            border.width: 1.5
-            // Themed from the palette rather than a hardcoded red. On the
-            // connected row the accent *is* the row fill, so an accent border
-            // would be invisible there - use the contrasting foreground instead.
-            border.color: root.wifiPromptError !== ""
-                          ? (wnr.active ? wnr.fg : root.ncAccent)
-                          : (pwField.activeFocus ? root.alpha(wnr.fg, 0.85) : wnr.innerBorder)
-
-            RowLayout {
-                anchors.fill: parent
-                anchors.leftMargin: 12
-                anchors.rightMargin: 5
-                spacing: 6
-
-                TextInput {
-                    id: pwField
-                    Layout.fillWidth: true
-                    // Sized to its own text and centred, rather than filled to
-                    // the box: filling it puts the mask glyphs on the baseline
-                    // of the full-height line box, which left them sitting high.
-                    Layout.preferredHeight: pwField.implicitHeight
-                    Layout.alignment: Qt.AlignVCenter
-
-                    echoMode: root.wifiPromptReveal ? TextInput.Normal : TextInput.Password
-                    passwordCharacter: "●"          // filled circle
-                    color: wnr.fg
-                    selectionColor: root.alpha(root.ncAccent, 0.6)
-                    font.family: root.ncFont
-                    font.pixelSize: root.ns(12)
-                    clip: true
-                    focus: true
-
-                    // Mirror into root so a list refresh rebuilding this
-                    // delegate cannot lose what has been typed.
-                    onTextChanged: root.wifiPromptText = pwField.text
-                    // Clear the standing error on a real keystroke, not on
-                    // textChanged - the error itself arrives together with a
-                    // programmatic reset of this field, and that reset would
-                    // otherwise wipe the message before it was ever seen.
-                    Keys.onPressed: if (root.wifiPromptError !== "") root.wifiPromptError = ""
-                    onAccepted: root.wifiConnect(wnr.ssid, pwField.text)
-                    Keys.onEscapePressed: root.wifiPromptSsid = ""
-
-                    Component.onCompleted: pwField.text = root.wifiPromptText
-                    onVisibleChanged: if (visible) {
-                        pwField.text = root.wifiPromptText
-                        pwField.forceActiveFocus()
-                        pwFocusRetry.restart()
-                    }
-                    Connections {
-                        target: root
-                        // A programmatic reset (wrong password) has to reach the
-                        // field even though the field normally drives this.
-                        function onWifiPromptTextChanged() {
-                            if (root.wifiPromptText !== pwField.text) pwField.text = root.wifiPromptText
-                        }
-                    }
-                    Timer {
-                        id: pwFocusRetry
-                        interval: 60
-                        onTriggered: if (pwField.visible && !pwField.activeFocus) pwField.forceActiveFocus()
-                    }
-
-                    Text {
-                        anchors.verticalCenter: parent.verticalCenter
-                        anchors.left: parent.left
-                        width: parent.width
-                        visible: pwField.text === ""
-                        text: "Password for " + wnr.ssid
-                        color: root.alpha(wnr.fg, 0.4)
-                        font.family: root.ncFont
-                        font.pixelSize: root.ns(12)
-                        elide: Text.ElideRight
-                    }
-                }
-
-                // Reveal toggle: shows the state the field is in — a struck-out
-                // eye while the password is hidden, a plain eye while visible.
-                PanelIconBtn {
-                    implicitWidth: 28
-                    implicitHeight: 26
-                    Layout.alignment: Qt.AlignVCenter
-                    glyph: root.wifiPromptReveal ? root.g.eye : root.g.eyeOff
-                    onClicked: {
-                        root.wifiPromptReveal = !root.wifiPromptReveal
-                        pwField.forceActiveFocus()
-                    }
-                }
-            }
-        }
-
-        Text {
-            Layout.fillWidth: true
-            visible: wnr.prompting && root.wifiPromptError !== ""
-            text: root.wifiPromptError
-            color: wnr.active ? wnr.fg : root.ncAccent
-            font.family: root.ncFont
-            font.pixelSize: root.ns(11)
-            font.weight: Font.Medium
-            wrapMode: Text.WordWrap
-        }
-
-        RowLayout {
-            Layout.fillWidth: true
-            spacing: 8
-            visible: wnr.prompting
-            PanelTextBtn {
-                label: "Cancel"
-                surface: wnr.innerBg; surfaceHover: wnr.innerBgHover
-                outline: wnr.innerBorder; textColor: wnr.fg
-                onClicked: { root.wifiPromptSsid = ""; root.wifiPromptError = ""; root.wifiPromptText = ""; root.wifiPromptReveal = false; }
-            }
-            PanelTextBtn { label: "Connect"; accent: true; onClicked: root.wifiConnect(wnr.ssid, pwField.text) }
-        }
-    }
-
-    // One bluetooth device. Context menu and rename open inside the row's box,
-    // same as the wifi row above.
-    component BtDeviceRow: PanelRow {
-        id: bdr
-        property var dev: null
-        readonly property string path: bdr.dev ? bdr.dev.dbusPath : ""
-        readonly property bool isPaired: bdr.dev && (bdr.dev.paired || bdr.dev.bonded)
-        readonly property bool menuOpen: bdr.path !== "" && root.btMenuPath === bdr.path
-        readonly property bool renaming: bdr.path !== "" && root.btRenamePath === bdr.path
-
-        glyph: root.btIcon(bdr.dev)
-        label: root.btLabel(bdr.dev)
-        sub: root.btStateLabel(bdr.dev)
-        active: bdr.dev && bdr.dev.connected
-        busy: root.btIsBusy(bdr.dev)
-        // Peripherals that report battery over BlueZ (headphones, mice) show it
-        // right here, so checking never needs another app.
-        trailText: (bdr.dev && bdr.dev.batteryAvailable) ? Math.round(bdr.dev.battery * 100) + "%" : ""
-        trailGlyph: (bdr.dev && bdr.dev.batteryAvailable) ? root.g.battery : ""
-        expanded: bdr.menuOpen || bdr.renaming
-
-        onClicked: { root.btMenuPath = ""; root.btRenamePath = ""; root.btTap(bdr.dev); }
-        onRightClicked: {
-            root.btRenamePath = "";
-            root.btMenuPath = bdr.menuOpen ? "" : bdr.path;
-        }
-
-        // ---------- context menu ----------
-        RowLayout {
-            Layout.fillWidth: true
-            spacing: 8
-            visible: bdr.menuOpen && !bdr.renaming
-
-            PanelTextBtn {
-                label: "Rename"
-                surface: bdr.innerBg; surfaceHover: bdr.innerBgHover
-                outline: bdr.innerBorder; textColor: bdr.fg
-                onClicked: root.btRenamePath = bdr.path
-            }
-            PanelTextBtn {
-                // Forget purges BlueZ's record of a device it knows but is not
-                // paired with — the stale Trusted-without-a-link-key state that
-                // can block re-pairing. Left as a deliberate action rather than
-                // something pairing does silently.
-                label: bdr.isPaired ? "Unpair" : "Forget"
-                surface: bdr.innerBg; surfaceHover: bdr.innerBgHover
-                outline: bdr.innerBorder; textColor: bdr.fg
-                onClicked: root.btUnpair(bdr.dev)
-            }
-        }
-
-        // ---------- inline rename ----------
-        Rectangle {
-            Layout.fillWidth: true
-            Layout.preferredHeight: 34
-            visible: bdr.renaming
-            radius: 10
-            color: bdr.innerBg
-            border.width: 1.5
-            border.color: nameField.activeFocus ? root.alpha(bdr.fg, 0.85) : bdr.innerBorder
-
-            TextInput {
-                id: nameField
-                anchors.fill: parent
-                anchors.leftMargin: 10
-                anchors.rightMargin: 10
-                verticalAlignment: TextInput.AlignVCenter
-                color: bdr.fg
-                selectionColor: root.alpha(root.ncAccent, 0.6)
-                font.family: root.ncFont
-                font.pixelSize: root.ns(11)
-                clip: true
-                focus: true
-                onAccepted: root.btRename(bdr.dev, nameField.text)
-                Keys.onEscapePressed: root.btRenamePath = ""
-                onVisibleChanged: if (visible) {
-                    nameField.text = root.btLabel(bdr.dev);
-                    nameField.selectAll();
-                    nameField.forceActiveFocus();
-                    nameFocusRetry.restart();
-                }
-                Timer {
-                    id: nameFocusRetry
-                    interval: 60
-                    onTriggered: if (nameField.visible && !nameField.activeFocus) nameField.forceActiveFocus()
-                }
-            }
-        }
-        RowLayout {
-            Layout.fillWidth: true
-            spacing: 8
-            visible: bdr.renaming
-            PanelTextBtn {
-                label: "Cancel"
-                surface: bdr.innerBg; surfaceHover: bdr.innerBgHover
-                outline: bdr.innerBorder; textColor: bdr.fg
-                onClicked: root.btRenamePath = ""
-            }
-            PanelTextBtn { label: "Save"; accent: true; onClicked: root.btRename(bdr.dev, nameField.text) }
-        }
-    }
-
-    // label / value pair used by the wifi stats grid
-    component InfoCell: RowLayout {
-        id: ic
-        property string label: ""
-        property string value: ""
-
-        Layout.fillWidth: true
-        // preferredWidth 1 makes the grid split the row on the space it actually
-        // has, rather than sizing columns from their contents. Without it a long
-        // value (a 15-character IP, "1080 Mbit/s", an interface named wlp0s20f3)
-        // grew the cell's implicit width, and a GridLayout will not shrink a
-        // cell below that - so on some networks the panel's whole content was
-        // pushed out past its own right edge.
-        Layout.preferredWidth: 1
-        spacing: 6
-
-        Text {
-            // The label yields first: it is a constant caption, whereas the
-            // value is the actual information, so an elided "IP Addre..." beats
-            // an elided address.
-            Layout.fillWidth: true
-            Layout.minimumWidth: 0
-            elide: Text.ElideRight
-            text: ic.label
-            color: root.alpha(root.ncText, 0.5)
-            font.family: root.ncFont
-            font.pixelSize: root.ns(10)
-        }
-        Text {
-            // Natural width, but never more than most of the cell, so a
-            // pathological value still cannot push the panel open.
-            Layout.maximumWidth: ic.width * 0.74
-            horizontalAlignment: Text.AlignRight
-            elide: Text.ElideRight
-            text: ic.value
-            color: root.ncText
-            font.family: root.ncFont
-            font.pixelSize: root.ns(10)
-            font.weight: Font.Medium
         }
     }
 
@@ -4601,6 +3984,10 @@ Scope {
                 // because the box is on another surface (jarvisCatch), and it
                 // must go exactly as the card goes.
                 readonly property real cardOpacity: Math.max(0, (ex - 0.35) / 0.65) * fade
+                // The box's opacity: the card's, except that stepping through
+                // the replies (keepBox) does not fade it with the card.
+                property bool keepBox: false
+                readonly property real boxOpacity: Math.max(0, (ex - 0.35) / 0.65) * (keepBox ? 1 : fade)
                 readonly property bool replyBoxUp: !!shownCard && shownCard.kind === "reply" && !shownCard.streaming
                 property bool fadingOut: false
                 property var pendingCard: null
@@ -4613,8 +4000,20 @@ Scope {
                 // assigned, because the Behavior reads it as the size changes.
                 property bool snap: false
                 function cardIn(c) {
+                    jMs = 420
                     if (c.kind === "reply") {
-                        cardSwap.stop(); fadingOut = false; fade = 1
+                        // Left/Right to another reply (JarvisState.browse):
+                        // the card cross-fades and the island glides to the
+                        // new size, as for any other change of card, with
+                        // the reply box held in place on its own surface.
+                        if (JarvisState.browsing && shownCard && shownCard.kind === "reply" && ex > 0.5) {
+                            keepBox = true
+                            jMs = 260
+                            pendingCard = c
+                            if (!fadingOut) { fadingOut = true; cardSwap.restart() }
+                            return
+                        }
+                        cardSwap.stop(); fadingOut = false; fade = 1; keepBox = false
                         snap = true; shownCard = c
                         return
                     }
@@ -4630,6 +4029,7 @@ Scope {
                     NumberAnimation { target: centerIsland; property: "fade"; to: 0; duration: 110; easing.type: Easing.InQuad }
                     ScriptAction { script: { centerIsland.snap = false; centerIsland.shownCard = centerIsland.pendingCard; centerIsland.fadingOut = false } }
                     NumberAnimation { target: centerIsland; property: "fade"; to: 1; duration: 220; easing.type: Easing.OutQuad }
+                    ScriptAction { script: centerIsland.keepBox = false }
                 }
                 Connections {
                     target: JarvisState
@@ -4684,8 +4084,12 @@ Scope {
                 readonly property real jTargetH: Math.min(jcard.wantHeight, maxExtra)
                 property real jW: jTargetW
                 property real jH: jTargetH
-                Behavior on jW { enabled: centerIsland.ex > 0.001 && !centerIsland.snap; NumberAnimation { duration: 420; easing.type: Easing.InOutCubic } }
-                Behavior on jH { enabled: centerIsland.ex > 0.001 && !centerIsland.snap; NumberAnimation { duration: 420; easing.type: Easing.InOutCubic } }
+                // 420 ms for a change of card kind; 260 for stepping through
+                // replies and opening a prompt (Ahaan, 2026-11-13: "a little
+                // faster"), set in cardIn / glide.
+                property int jMs: 420
+                Behavior on jW { enabled: centerIsland.ex > 0.001 && !centerIsland.snap; NumberAnimation { duration: centerIsland.jMs; easing.type: Easing.InOutCubic } }
+                Behavior on jH { enabled: centerIsland.ex > 0.001 && !centerIsland.snap; NumberAnimation { duration: centerIsland.jMs; easing.type: Easing.InOutCubic } }
                 extraW: Math.max(jW * ex,
                                  Math.min(760, bar.width - 160) * TodoState.amount,
                                  GitaState.targetWidth * GitaState.amount,
@@ -4727,6 +4131,10 @@ Scope {
                         // on the catcher, so the Ctrl+C after it lands where
                         // it is read (JarvisCard's "copying" says why).
                         onSelecting: jarvisCatch.takeKeys()
+                        // The prompt opening or folding: let the island glide
+                        // to the new height rather than snap (a reply sets
+                        // snap so that it can arrive at once).
+                        onGlide: { centerIsland.jMs = 260; centerIsland.snap = false }
                         anchors.fill: parent
                         r: centerIsland.shownCard
                         maxHeight: centerIsland.maxExtra
@@ -5598,8 +5006,9 @@ Scope {
                 // the  handle. click-to-reveal:false => reveal on hover.
                 Item {
                     id: expandGroup
-                    // Gone with all three of its drawer's modules unchecked.
+                    // Gone with all five of its drawer's modules unchecked.
                     visible: root.modOn("volume") || root.modOn("display") || root.modOn("gita")
+                             || root.modOn("tailscale") || root.modOn("agents")
                     Layout.alignment: Qt.AlignCenter
                     implicitHeight: expandInner.implicitHeight
                     implicitWidth: expandInner.implicitWidth
@@ -5618,9 +5027,12 @@ Scope {
                     // down onto the panel, which is outside the group, so the
                     // drawer used to collapse out from under the panel it had
                     // just opened. Both drawer icons now own a panel, so both
-                    // visible flags pin the drawer open.
+                    // visible flags pin the drawer open. So does the agents
+                    // panel, but only while its icon is in here, i.e. while
+                    // no agent is running (agentDrawerBtn below).
                     property bool expanded: pointerIn || collapseDelay.running
-                                            || root.audVisible || root.dispVisible
+                                            || root.audVisible || root.dispVisible || root.tsVisible
+                                            || (root.agentVisible && !root.agentRunning)
                     // Either handler: edgeHover (on the handle) reaches past
                     // the group's own bounds, where grpHover cannot see.
                     readonly property bool pointerIn: grpHover.hovered || edgeHover.hovered
@@ -5724,6 +5136,36 @@ Scope {
                                     onLeftClicked: GitaState.toggleOpen()
                                 }
 
+                                // Tailscale (TailscaleState.qml). Its panel
+                                // pins the drawer open like volume's.
+                                BarLabel {
+                                    visible: root.modOn("tailscale")
+                                    text: root.g.vpn
+                                    color: root.tsVisible ? root.col9 : ((hoverable && tsHover.hovered) ? hoverColor : baseColor)
+                                    HoverHandler { id: tsHover }
+                                    onLeftClicked: root.togglePanel("ts")
+                                }
+
+                                // The agents icon, while NO agent is running.
+                                // It used to leave the bar entirely then, which
+                                // took the usage panel with it (Ahaan,
+                                // 2026-11-17: "if I wanna check my usage I'm
+                                // not able to"). Now it waits in here, idle
+                                // glyph, and agentBtn outside the drawer takes
+                                // over the moment a CLI goes live. Exactly one
+                                // of the two is ever visible. Same clicks as
+                                // agentBtn; the panel itself is fixed top-right
+                                // (panelX), so it does not care which opened it.
+                                BarLabel {
+                                    id: agentDrawerBtn
+                                    visible: !root.agentRunning && root.modOn("agents")
+                                    text: root.g.robot
+                                    color: root.agentVisible ? root.col9 : ((hoverable && agentDrawerHover.hovered) ? hoverColor : baseColor)
+                                    HoverHandler { id: agentDrawerHover }
+                                    onLeftClicked:  root.togglePanel("agent")
+                                    onRightClicked: root.agentRefresh("force")
+                                }
+
                                 // custom/endpoint : the subtle "|" divider
                                 // (#custom-endpoint: color transparent + dark text-shadow)
                                 Text {
@@ -5787,6 +5229,9 @@ Scope {
                 //=== agents : AI coding-agent usage ============================
                 // Sits left of voxtype, so the island's two "something is
                 // happening right now" glyphs end up next to each other.
+                //
+                // With no agent running this one hides and agentDrawerBtn, in
+                // the volume/display drawer, stands in for it (2026-11-17).
                 //
                 // The module leaves the bar ENTIRELY when no agent has recorded
                 // usage — an invisible child is skipped by the RowLayout, so it
@@ -5915,18 +5360,15 @@ Scope {
 
                     // #battery.critical:not(.charging) blink (0.5s alternate)
                     property bool critical: cap <= 20 && !charging
-                    SequentialAnimation on opacity {
-                        running: battery.critical
-                        loops: Animation.Infinite
-                        NumberAnimation { from: 1.0; to: 0.3; duration: 500 }
-                        NumberAnimation { from: 0.3; to: 1.0; duration: 500 }
+                    // Ten steps a second, for the charging track's reason, and
+                    // more so: this one runs exactly when the battery is low.
+                    Timer {
+                        property int tick: 0
+                        interval: 100; repeat: true
+                        running: battery.critical && battery.visible
+                        onTriggered: { tick = (tick + 1) % 10; battery.opacity = 0.65 + 0.35 * Math.cos(tick / 10 * 2 * Math.PI) }
                     }
-                    // Reset on the critical->false transition itself, not on
-                    // opacity changes — the animation's `running: critical`
-                    // binding just freezes opacity wherever it was mid-fade
-                    // when critical flips false, and that freeze doesn't
-                    // necessarily fire another opacityChanged for this handler
-                    // to catch, so plugging in mid-dim left it stuck dim.
+                    // Plugging in mid-dim must not leave it dim.
                     onCriticalChanged: if (!critical) opacity = 1
                 }
             }
@@ -6146,7 +5588,9 @@ Scope {
             // then the swap), an answer arriving (a reply swaps in at once).
             // It had its own 180 ms fade off JarvisState.card, which never ran
             // on a close because the card going null unmapped this surface.
-            opacity: isl && isl.replyBoxUp ? isl.cardOpacity : 0
+            // boxOpacity, not cardOpacity: stepping through the replies
+            // cross-fades the card but leaves the box where it is.
+            opacity: isl && isl.replyBoxUp ? isl.boxOpacity : 0
             // A click anywhere on the box puts the cursor in it. It reaches
             // this surface since the box is back in the input mask (above);
             // the grab makes sure Hyprland hands the keys over too, not just
@@ -6180,6 +5624,11 @@ Scope {
                     JarvisState.followUp(t)
                 }
                 Keys.onEscapePressed: JarvisState.dismiss()
+                // Left / Right in an empty box step through this
+                // conversation's earlier replies (JarvisState.browse); with
+                // anything typed they move the cursor as usual.
+                Keys.onLeftPressed: event => { event.accepted = jcReply.text === "" && JarvisState.browse(-1) }
+                Keys.onRightPressed: event => { event.accepted = jcReply.text === "" && JarvisState.browse(1) }
                 // Ctrl+V / Shift+Insert: an image or a copied file attaches;
                 // text pastes as usual (JarvisState.paste decides). Backspace
                 // in an empty box takes the last attachment off.
@@ -6246,9 +5695,10 @@ Scope {
     }
 
     //========================================================================//
-    //  BATTERY THRESHOLD PANEL  (dropdown from the battery icon — same       //
-    //  chrome as the calendar/notification center: rounded ncBgStrong card,       //
-    //  ncBorder outline, ncFont/ncText)                                      //
+    //  THE DROPDOWNS  (2026-11-25: each card is a *Panel.qml of its own,     //
+    //  drawn with the Pk*.qml kit; the windows, and all state, stay here)    //
+    //                                                                        //
+    //  BATTERY PANEL  (dropdown from the battery icon)                       //
     //========================================================================//
     PanelWindow {
         id: batWin
@@ -6263,188 +5713,18 @@ Scope {
         // click anywhere outside the panel -> close
         MouseArea { anchors.fill: parent; onClicked: root.batVisible = false }
 
-        Rectangle {
-            id: batPanel
-            width: 300
-            // Placed by x/y, not anchors: an anchor bound to `undefined`
-            // after holding an item is NOT released (measured 2026-10-31 —
-            // after left -> right the card kept both side anchors and
-            // stretched to 1386 px wide; back on top it kept the bottom one
-            // and stood 805 px tall). See root.panelX/panelY.
+        BatteryPanel {
+            bar: root
+            // By x/y, not anchors: an anchor bound to `undefined` after
+            // holding an item is NOT released (measured 2026-10-31: left ->
+            // right kept both side anchors and stretched the card to 1386 px).
             x: root.panelX(parent, width)
             y: root.panelY(parent, height)
-            implicitHeight: batCol.implicitHeight + 28
-            radius: 14
-            color: root.colBg          // fully opaque, same as the other dropdowns
-            border.width: 2
-            border.color: root.ncBorder
-
-            MouseArea { anchors.fill: parent }      // swallow clicks (don't close)
-
-            ColumnLayout {
-                id: batCol
-                anchors.fill: parent
-                anchors.margins: 14
-                spacing: 14
-
-                // ---------- header: icon + title/subtitle, big percentage ----------
-                RowLayout {
-                    Layout.fillWidth: true
-                    spacing: 10
-
-                    Text {
-                        text: "󰁹"
-                        color: root.ncText
-                        font.family: root.ncFont
-                        font.pixelSize: root.ns(22)
-                    }
-                    ColumnLayout {
-                        spacing: 0
-                        Text {
-                            text: "Battery"
-                            color: root.ncText
-                            font.family: root.ncFont
-                            font.pixelSize: root.ns(13)
-                            font.weight: Font.Medium
-                        }
-                    }
-                    Item { Layout.fillWidth: true }
-                    Text {
-                        text: root.batCap + "%"
-                        color: root.ncText
-                        font.family: root.ncFont
-                        font.pixelSize: root.ns(22)
-                        font.weight: Font.DemiBold
-                    }
-                }
-
-                // ---------- capacity bar ----------
-                Rectangle {
-                    Layout.fillWidth: true
-                    implicitHeight: 10
-                    radius: 5
-                    color: root.alpha(root.col7, 0.15)
-                    Rectangle {
-                        width: parent.width * Math.max(0, Math.min(1, root.batCap / 100))
-                        height: parent.height
-                        radius: 5
-                        color: root.ncAccent
-                    }
-                }
-
-                // ---------- health / size ----------
-                RowLayout {
-                    Layout.fillWidth: true
-                    spacing: 10
-                    ColumnLayout {
-                        spacing: 2
-                        Text { text: "Battery Health"; color: root.alpha(root.ncText, 0.5)
-                               horizontalAlignment: Text.AlignHCenter; Layout.alignment: Qt.AlignHCenter
-                               font.family: root.ncFont; font.pixelSize: root.ns(10) }
-                        Text { text: root.batHealthPct >= 0 ? Math.round(root.batHealthPct) + "%" : "—"
-                               color: root.ncText; horizontalAlignment: Text.AlignHCenter; Layout.alignment: Qt.AlignHCenter
-                               font.family: root.ncFont; font.pixelSize: root.ns(14); font.weight: Font.Medium }
-                    }
-                    Item { Layout.fillWidth: true }
-                    ColumnLayout {
-                        spacing: 2
-                        Text { text: "Battery Size"; color: root.alpha(root.ncText, 0.5)
-                               horizontalAlignment: Text.AlignHCenter; Layout.alignment: Qt.AlignHCenter
-                               font.family: root.ncFont; font.pixelSize: root.ns(10) }
-                        Text { text: root.batSizeWh > 0 ? root.batSizeWh.toFixed(0) + " Wh" : "—"
-                               color: root.ncText; horizontalAlignment: Text.AlignHCenter; Layout.alignment: Qt.AlignHCenter
-                               font.family: root.ncFont; font.pixelSize: root.ns(14); font.weight: Font.Medium }
-                    }
-                }
-
-                // ---------- time to full discharge / charge ----------
-                ColumnLayout {
-                    Layout.fillWidth: true
-                    spacing: 2
-                    Text { text: root.batTimeLabel; color: root.alpha(root.ncText, 0.5)
-                           horizontalAlignment: Text.AlignHCenter; Layout.fillWidth: true
-                           font.family: root.ncFont; font.pixelSize: root.ns(10) }
-                    Text { text: root.fmtDuration(root.batTimeSeconds)
-                           color: root.ncText; horizontalAlignment: Text.AlignHCenter; Layout.fillWidth: true
-                           font.family: root.ncFont; font.pixelSize: root.ns(17); font.weight: Font.Bold }
-}
-
-                // ---------- power profile picker ----------
-                // What sat here until 2026-09-14 was the charge-limit picker,
-                // removed entirely along with its script, watchdog timer and
-                // udev rule: the cap was enforced by an EC that dropped it
-                // silently, and three rounds of increasingly elaborate
-                // re-assertion never made it hold. The panel is the right place
-                // for a power control, so the slot is reused rather than left
-                // as a gap — this one has a daemon that actually answers.
-                ColumnLayout {
-                    Layout.fillWidth: true
-                    visible: root.ppAvailable
-                    spacing: 8
-                    Text {
-                        text: "POWER PROFILE"
-                        color: root.alpha(root.ncText, 0.5)
-                        font.family: root.ncFont
-                        font.pixelSize: root.ns(8)
-                        font.weight: Font.DemiBold
-                    }
-                    RowLayout {
-                        Layout.fillWidth: true
-                        spacing: 8
-                        Repeater {
-                            model: root.ppItems
-                            // Glyph stacked over the word rather than set beside
-                            // it: "Balanced" plus an icon on one line does not
-                            // fit a third of 268px at the default ncScale, and
-                            // the first thing to go would be the word — which is
-                            // the half that says what the button does. Stacking
-                            // keeps both at a size a larger ncScale can still
-                            // grow into.
-                            delegate: Rectangle {
-                                id: ppBox
-                                required property var modelData
-                                property bool active: root.ppCurrent === modelData.value
-                                Layout.fillWidth: true
-                                Layout.preferredHeight: 52
-                                radius: 10
-                                color: active ? root.ncAccent
-                                       : (ppHover.hovered ? root.alpha(root.ncAccent, 0.18) : root.alpha(root.col7, 0.08))
-                                border.width: 1.5
-                                border.color: root.alpha(root.ncText, 0.9)
-                                Behavior on color { ColorAnimation { duration: 140 } }
-                                HoverHandler { id: ppHover }
-                                ColumnLayout {
-                                    anchors.centerIn: parent
-                                    spacing: 1
-                                    Text {
-                                        Layout.alignment: Qt.AlignHCenter
-                                        text: ppBox.modelData.glyph
-                                        color: ppBox.active ? root.contrastText(root.ncAccent) : root.ncText
-                                        font.family: root.ncFont
-                                        font.pixelSize: root.ns(15)
-                                    }
-                                    Text {
-                                        Layout.alignment: Qt.AlignHCenter
-                                        text: ppBox.modelData.label
-                                        color: ppBox.active ? root.contrastText(root.ncAccent) : root.ncText
-                                        font.family: root.ncFont
-                                        font.pixelSize: root.ns(9)
-                                        font.weight: ppBox.active ? Font.DemiBold : Font.Normal
-                                    }
-                                }
-                                MouseArea { anchors.fill: parent; onClicked: root.setPowerProfile(ppBox.modelData.value) }
-                            }
-                        }
-                    }
-
-                }
-            }
         }
     }
 
     //========================================================================//
-    //  DISPLAY PANEL  (dropdown from the brightness icon — same chrome as    //
-    //  the battery/audio dropdowns: opaque colBg card, ncBorder outline)     //
+    //  DISPLAY PANEL  (dropdown from the brightness icon)                     //
     //========================================================================//
     PanelWindow {
         id: dispWin
@@ -6458,205 +5738,13 @@ Scope {
 
         MouseArea { anchors.fill: parent; onClicked: root.dispVisible = false }
 
-        Rectangle {
-            id: dispPanel
-            width: 340
-            // Placed by x/y, not anchors: an anchor bound to `undefined`
-            // after holding an item is NOT released (measured 2026-10-31 —
-            // after left -> right the card kept both side anchors and
-            // stretched to 1386 px wide; back on top it kept the bottom one
-            // and stood 805 px tall). See root.panelX/panelY.
+        DisplayPanel {
+            bar: root
+            // By x/y, not anchors: an anchor bound to `undefined` after
+            // holding an item is NOT released (measured 2026-10-31: left ->
+            // right kept both side anchors and stretched the card to 1386 px).
             x: root.panelX(parent, width)
             y: root.panelY(parent, height)
-            implicitHeight: dispColLayout.implicitHeight + 28
-            radius: 14
-            color: root.colBg          // fully opaque, same as the other dropdowns
-            border.width: 2
-            border.color: root.ncBorder
-
-            MouseArea { anchors.fill: parent }      // swallow clicks (don't close)
-
-            ColumnLayout {
-                id: dispColLayout
-                anchors.fill: parent
-                anchors.margins: 14
-                spacing: 12
-
-                // ---------- header ----------
-                RowLayout {
-                    Layout.fillWidth: true
-                    spacing: 10
-                    Text {
-                        text: root.g.monitor
-                        color: root.ncText
-                        font.family: root.ncFont
-                        font.pixelSize: root.ns(22)
-                    }
-                    Text {
-                        text: "Display"
-                        color: root.ncText
-                        font.family: root.ncFont
-                        font.pixelSize: root.ns(13)
-                        font.weight: Font.Medium
-                    }
-                    Item { Layout.fillWidth: true }
-                }
-
-                // ---------- brightness ----------
-                // Panel-level, not per-display: brightnessctl only ever drives
-                // the internal backlight, and an external monitor would need
-                // ddcutil, which is not installed on this machine. Selecting a
-                // second display below therefore does NOT re-point this slider —
-                // it would silently keep changing the laptop panel either way.
-                RowLayout {
-                    Layout.fillWidth: true
-                    SectionLabel { text: "BRIGHTNESS" }
-                    Item { Layout.fillWidth: true }
-                    SectionLabel { text: root.brightPercent + "%"; color: root.ncText }
-                }
-                Rectangle {
-                    Layout.fillWidth: true
-                    implicitHeight: 34
-                    radius: 10
-                    color: root.alpha(root.col7, 0.05)
-                    border.width: 1.5
-                    border.color: root.alpha(root.ncText, 0.32)
-                    ThemedSlider {
-                        id: dispBrightSlider
-                        anchors.fill: parent
-                        anchors.leftMargin: 12
-                        anchors.rightMargin: 12
-                        // 1 rather than 0: brightnessctl will happily take the
-                        // backlight to a black screen with no way back from this
-                        // panel, since the panel is on that screen.
-                        from: 1; to: 100
-                        Component.onCompleted: value = root.brightPercent
-                        Connections {
-                            target: root
-                            function onBrightPercentChanged() {
-                                if (!dispBrightSlider.pressed) dispBrightSlider.value = root.brightPercent;
-                            }
-                        }
-                        onMoved: root.setBrightness(value)
-                    }
-                }
-
-                // ---------- night light ----------
-                RowLayout {
-                    Layout.fillWidth: true
-                    spacing: 8
-                    SectionLabel { text: "NIGHT LIGHT" }
-                    Item { Layout.fillWidth: true }
-                    // No kelvin readout here on purpose: the number moved 40K
-                    // per 1% of slider travel, so it read as a value that
-                    // skipped rather than one you were setting. The slider
-                    // position is the whole control.
-                    ThemedToggle {
-                        checked: root.nlOn
-                        onToggled: (v) => root.nlSetEnabled(v)
-                    }
-                }
-                Rectangle {
-                    Layout.fillWidth: true
-                    implicitHeight: 34
-                    radius: 10
-                    color: root.alpha(root.col7, 0.05)
-                    border.width: 1.5
-                    border.color: root.alpha(root.ncText, 0.32)
-                    // Dimmed, not disabled, while the filter is off: the warmth
-                    // is still worth setting before switching it on, and the
-                    // script stores it without starting the daemon.
-                    opacity: root.nlOn ? 1 : 0.5
-                    Behavior on opacity { NumberAnimation { duration: 160 } }
-                    ThemedSlider {
-                        id: nlSlider
-                        anchors.fill: parent
-                        anchors.leftMargin: 12
-                        anchors.rightMargin: 12
-                        from: 0; to: 100
-                        Component.onCompleted: value = root.nlPct(root.nlTemp)
-                        Connections {
-                            target: root
-                            function onNlTempChanged() {
-                                if (!nlSlider.pressed) nlSlider.value = root.nlPct(root.nlTemp);
-                            }
-                        }
-                        onMoved: root.nlSetTemp(root.nlKelvin(value))
-                    }
-                }
-
-                // ---------- scale ----------
-                SectionLabel { text: "SCALE" }
-                RowLayout {
-                    Layout.fillWidth: true
-                    spacing: 6
-                    Repeater {
-                        model: root.dispScales
-                        delegate: Rectangle {
-                            id: scaleBox
-                            required property var modelData
-                            property bool active: !!root.dispMon
-                                                  && root.dispNearestScale(Number(root.dispMon.scale)) === modelData
-                            Layout.fillWidth: true
-                            Layout.preferredHeight: 34
-                            radius: 10
-                            color: active ? root.ncAccent
-                                   : (scaleHover.hovered ? root.alpha(root.ncAccent, 0.18) : root.alpha(root.col7, 0.08))
-                            border.width: 1.5
-                            border.color: root.alpha(root.ncText, 0.9)
-                            HoverHandler { id: scaleHover }
-                            Text {
-                                anchors.centerIn: parent
-                                text: root.dispScaleLabel(scaleBox.modelData)
-                                color: scaleBox.active ? root.contrastText(root.ncAccent) : root.ncText
-                                font.family: root.ncFont
-                                font.pixelSize: root.ns(10)
-                                font.weight: scaleBox.active ? Font.DemiBold : Font.Normal
-                            }
-                            MouseArea {
-                                anchors.fill: parent
-                                onClicked: root.dispSetScale(root.dispMon, scaleBox.modelData)
-                            }
-                        }
-                    }
-                }
-
-                // ---------- displays ----------
-                SectionLabel { text: "DISPLAYS" }
-                ColumnLayout {
-                    Layout.fillWidth: true
-                    spacing: 6
-                    Repeater {
-                        model: root.dispMonitors
-                        delegate: PanelRow {
-                            required property var modelData
-                            // Laptop glyph for the built-in panel, monitor glyph
-                            // for anything on a cable — the same is-internal test
-                            // the brightness note above depends on.
-                            glyph: root.dispIsInternal(modelData) ? root.g.laptop : root.g.monitor
-                            label: modelData.name + (modelData.focused ? " · focused" : "")
-                            sub: modelData.width + "×" + modelData.height
-                                 + " · " + Math.round(modelData.refreshRate) + "Hz"
-                                 + " · " + root.dispScaleLabel(Number(modelData.scale))
-                            // Selection drives the SCALE row above, so the check
-                            // marks the display those buttons will act on — which
-                            // is the focused one until the user picks another.
-                            active: !!root.dispMon && root.dispMon.name === modelData.name
-                            trailGlyph: (!!root.dispMon && root.dispMon.name === modelData.name) ? root.g.check : ""
-                            onClicked: root.dispTarget = modelData.name
-                        }
-                    }
-                    // Only reachable in the blink before the first poll returns,
-                    // or if hyprctl is not answering at all.
-                    Text {
-                        visible: root.dispMonitors.length === 0
-                        text: "No displays reported"
-                        color: root.alpha(root.ncText, 0.5)
-                        font.family: root.ncFont
-                        font.pixelSize: root.ns(10)
-                    }
-                }
-            }
         }
     }
 
@@ -6679,162 +5767,13 @@ Scope {
 
         MouseArea { anchors.fill: parent; onClicked: root.netVisible = false }
 
-        Rectangle {
-            id: netPanel
-            width: 340
-            // Placed by x/y, not anchors: an anchor bound to `undefined`
-            // after holding an item is NOT released (measured 2026-10-31 —
-            // after left -> right the card kept both side anchors and
-            // stretched to 1386 px wide; back on top it kept the bottom one
-            // and stood 805 px tall). See root.panelX/panelY.
+        WifiPanel {
+            bar: root
+            // By x/y, not anchors: an anchor bound to `undefined` after
+            // holding an item is NOT released (measured 2026-10-31: left ->
+            // right kept both side anchors and stretched the card to 1386 px).
             x: root.panelX(parent, width)
             y: root.panelY(parent, height)
-            implicitHeight: netColLayout.implicitHeight + 28
-            radius: 14
-            color: root.colBg          // fully opaque, same as the other dropdowns
-            border.width: 2
-            border.color: root.ncBorder
-
-            MouseArea { anchors.fill: parent }      // swallow clicks (don't close)
-
-            ColumnLayout {
-                id: netColLayout
-                anchors.fill: parent
-                anchors.margins: 14
-                spacing: 12
-
-                // ---------- header ----------
-                RowLayout {
-                    Layout.fillWidth: true
-                    spacing: 10
-                    Text {
-                        text: root.wifiIcon(root.wifiSignal)
-                        color: root.ncText
-                        font.family: root.ncFont
-                        font.pixelSize: root.ns(22)
-                    }
-                    Text {
-                        text: "Wi-Fi"
-                        color: root.ncText
-                        font.family: root.ncFont
-                        font.pixelSize: root.ns(13)
-                        font.weight: Font.Medium
-                    }
-                    Item { Layout.fillWidth: true }
-                    PanelIconBtn {
-                        glyph: root.g.cog
-                        onClicked: { root.netVisible = false; root.runOnCurrentWorkspace("kitty --title impala zsh -i -c impala"); }
-                    }
-                    ThemedToggle {
-                        checked: root.wifiEnabled
-                        onToggled: (v) => root.wifiSetEnabled(v)
-                    }
-                }
-
-                // ---------- live stats (only meaningful while associated) ----------
-                GridLayout {
-                    Layout.fillWidth: true
-                    visible: root.wifiConnected
-                    columns: 2
-                    columnSpacing: 20
-                    rowSpacing: 5
-                    InfoCell { label: "Ping";       value: root.wifiPing !== "" ? root.wifiPing + " ms" : "—" }
-                    InfoCell { label: "Packet Loss";value: root.wifiLoss !== "" ? root.wifiLoss + "%"   : "—" }
-                    InfoCell { label: "Receiving";  value: root.fmtRate(root.wifiRxRate) }
-                    InfoCell { label: "Sending";    value: root.fmtRate(root.wifiTxRate) }
-                    InfoCell { label: "Downloaded"; value: root.fmtBytes(root.wifiRxTotal) }
-                    InfoCell { label: "Uploaded";   value: root.fmtBytes(root.wifiTxTotal) }
-                    InfoCell { label: "IP Address"; value: root.wifiIp !== "" ? root.wifiIp : "—" }
-                    InfoCell { label: "Gateway";    value: root.wifiGw !== "" ? root.wifiGw : "—" }
-                    InfoCell { label: "Link Rate";  value: root.wifiRate !== "" ? root.wifiRate : "—" }
-                    InfoCell { label: "Interface";  value: root.wifiIface !== "" ? root.wifiIface : "—" }
-                }
-
-                PanelDivider { visible: root.wifiEnabled }
-
-                // ---------- error banner (nmcli's own message) ----------
-                Text {
-                    Layout.fillWidth: true
-                    // Auth failures are reported inside the password prompt
-                    // instead; this only carries what the prompt cannot fix.
-                    visible: root.wifiError !== "" && root.wifiPromptSsid === ""
-                    text: root.wifiError
-                    color: root.colCritical
-                    font.family: root.ncFont
-                    font.pixelSize: root.ns(12)
-                    font.weight: Font.Medium
-                    wrapMode: Text.WordWrap
-                }
-
-                Text {
-                    Layout.fillWidth: true
-                    visible: !root.wifiEnabled
-                    text: "Wi-Fi is turned off"
-                    color: root.alpha(root.ncText, 0.5)
-                    horizontalAlignment: Text.AlignHCenter
-                    font.family: root.ncFont
-                    font.pixelSize: root.ns(10)
-                }
-
-                // ---------- network list ----------
-                Flickable {
-                    Layout.fillWidth: true
-                    visible: root.wifiEnabled
-                    // Cap the height so a busy airspace scrolls inside the card
-                    // instead of growing it past the bottom of the screen.
-                    Layout.preferredHeight: Math.min(contentHeight, 320)
-                    contentHeight: netList.implicitHeight
-                    clip: true
-                    boundsBehavior: Flickable.StopAtBounds
-
-                    ColumnLayout {
-                        id: netList
-                        width: parent.width
-                        spacing: 6
-
-                        SectionLabel { text: "SAVED"; visible: root.wifiKnown.length > 0 }
-                        Repeater {
-                            model: root.wifiKnown
-                            delegate: WifiNetworkRow {
-                                required property var modelData
-                                net: modelData
-                            }
-                        }
-
-                        RowLayout {
-                            Layout.fillWidth: true
-                            Layout.topMargin: root.wifiKnown.length > 0 ? 6 : 0
-                            spacing: 8
-                            SectionLabel { text: "AVAILABLE" }   // was KNOWN / UNKNOWN NETWORKS; renamed 2026-09-30 to mirror the bluetooth panel's PAIRED / AVAILABLE
-                            Item { Layout.fillWidth: true }
-                            PanelIconBtn {
-                                glyph: root.g.radar
-                                spinning: root.wifiScanning
-                                onClicked: root.wifiSetScanning(!root.wifiScanning)
-                            }
-                        }
-
-                        Repeater {
-                            model: root.wifiOther
-                            delegate: WifiNetworkRow {
-                                required property var modelData
-                                net: modelData
-                            }
-                        }
-
-                        Text {
-                            Layout.fillWidth: true
-                            Layout.topMargin: 2
-                            visible: root.wifiScanning && root.wifiOther.length === 0
-                            text: "Scanning…"
-                            color: root.alpha(root.ncText, 0.5)
-                            horizontalAlignment: Text.AlignHCenter
-                            font.family: root.ncFont
-                            font.pixelSize: root.ns(10)
-                        }
-                    }
-                }
-            }
         }
     }
 
@@ -6854,140 +5793,13 @@ Scope {
 
         MouseArea { anchors.fill: parent; onClicked: root.btVisible = false }
 
-        Rectangle {
-            id: btPanel
-            width: 340
-            // Placed by x/y, not anchors: an anchor bound to `undefined`
-            // after holding an item is NOT released (measured 2026-10-31 —
-            // after left -> right the card kept both side anchors and
-            // stretched to 1386 px wide; back on top it kept the bottom one
-            // and stood 805 px tall). See root.panelX/panelY.
+        BluetoothPanel {
+            bar: root
+            // By x/y, not anchors: an anchor bound to `undefined` after
+            // holding an item is NOT released (measured 2026-10-31: left ->
+            // right kept both side anchors and stretched the card to 1386 px).
             x: root.panelX(parent, width)
             y: root.panelY(parent, height)
-            implicitHeight: btColLayout.implicitHeight + 28
-            radius: 14
-            color: root.colBg          // fully opaque, same as the audio panel
-            border.width: 2
-            border.color: root.ncBorder
-
-            MouseArea { anchors.fill: parent }
-
-            ColumnLayout {
-                id: btColLayout
-                anchors.fill: parent
-                anchors.margins: 14
-                spacing: 12
-
-                // ---------- header ----------
-                RowLayout {
-                    Layout.fillWidth: true
-                    spacing: 10
-                    Text {
-                        text: !root.btOn ? root.g.btOff : root.btConnectedCount > 0 ? root.g.btConn : root.g.bt
-                        color: root.ncText
-                        font.family: root.ncFont
-                        font.pixelSize: root.ns(22)
-                    }
-                    Text {
-                        text: "Bluetooth"
-                        color: root.ncText
-                        font.family: root.ncFont
-                        font.pixelSize: root.ns(13)
-                        font.weight: Font.Medium
-                    }
-                    Item { Layout.fillWidth: true }
-                    PanelIconBtn {
-                        glyph: root.g.cog
-                        onClicked: { root.btVisible = false; root.runOnCurrentWorkspace("kitty --title bluetui zsh -i -c bluetui"); }
-                    }
-                    ThemedToggle {
-                        checked: root.btOn
-                        onToggled: (v) => { if (root.btAdapter) root.btAdapter.enabled = v; }
-                    }
-                }
-
-                PanelDivider { visible: root.btOn }
-
-                Text {
-                    Layout.fillWidth: true
-                    visible: !root.btOn
-                    text: root.btAdapter ? "Bluetooth is turned off" : "No Bluetooth adapter found"
-                    color: root.alpha(root.ncText, 0.5)
-                    horizontalAlignment: Text.AlignHCenter
-                    font.family: root.ncFont
-                    font.pixelSize: root.ns(10)
-                }
-
-                // ---------- error banner (bluetoothctl's own message) ----------
-                Text {
-                    Layout.fillWidth: true
-                    visible: root.btError !== ""
-                    text: root.btError
-                    color: root.colCritical
-                    font.family: root.ncFont
-                    font.pixelSize: root.ns(12)
-                    font.weight: Font.Medium
-                    wrapMode: Text.WordWrap
-                }
-
-                Flickable {
-                    Layout.fillWidth: true
-                    visible: root.btOn
-                    Layout.preferredHeight: Math.min(contentHeight, 380)
-                    contentHeight: btList.implicitHeight
-                    clip: true
-                    boundsBehavior: Flickable.StopAtBounds
-
-                    ColumnLayout {
-                        id: btList
-                        width: parent.width
-                        spacing: 6
-
-                        SectionLabel { text: "PAIRED"; visible: root.btPaired.length > 0 }
-                        Repeater {
-                            model: root.btPaired
-                            delegate: BtDeviceRow {
-                                required property var modelData
-                                dev: modelData
-                            }
-                        }
-
-                        RowLayout {
-                            Layout.fillWidth: true
-                            Layout.topMargin: root.btPaired.length > 0 ? 6 : 0
-                            spacing: 8
-                            SectionLabel { text: "AVAILABLE" }
-                            Item { Layout.fillWidth: true }
-                            // Manual scan — discovery is off unless asked for.
-                            PanelIconBtn {
-                                glyph: root.g.radar
-                                spinning: root.btScanning
-                                onClicked: root.btSetScanning(!root.btScanning)
-                            }
-                        }
-
-                        Repeater {
-                            model: root.btAvailable
-                            delegate: BtDeviceRow {
-                                required property var modelData
-                                dev: modelData
-                            }
-                        }
-
-                        Text {
-                            Layout.fillWidth: true
-                            Layout.topMargin: 2
-                            visible: root.btScanning && root.btAvailable.length === 0
-                            text: "Scanning…"
-                            color: root.alpha(root.ncText, 0.5)
-                            horizontalAlignment: Text.AlignHCenter
-                            font.family: root.ncFont
-                            font.pixelSize: root.ns(10)
-                        }
-                    }
-                }
-
-            }
         }
     }
 
@@ -7006,189 +5818,44 @@ Scope {
 
         MouseArea { anchors.fill: parent; onClicked: root.audVisible = false }
 
-        Rectangle {
-            id: audPanel
-            width: 340
-            // Placed by x/y, not anchors: an anchor bound to `undefined`
-            // after holding an item is NOT released (measured 2026-10-31 —
-            // after left -> right the card kept both side anchors and
-            // stretched to 1386 px wide; back on top it kept the bottom one
-            // and stood 805 px tall). See root.panelX/panelY.
+        AudioPanel {
+            bar: root
+            // By x/y, not anchors: an anchor bound to `undefined` after
+            // holding an item is NOT released (measured 2026-10-31: left ->
+            // right kept both side anchors and stretched the card to 1386 px).
             x: root.panelX(parent, width)
             y: root.panelY(parent, height)
-            implicitHeight: audColLayout.implicitHeight + 28
-            radius: 14
-            // Fully opaque, unlike the other dropdowns' ncBgStrong (alpha .95):
-            // everything stacked on top of it uses low-alpha tints, so an
-            // opaque base is what makes the whole panel read as solid instead
-            // of letting the wallpaper through every row.
-            color: root.colBg
-            border.width: 2
-            border.color: root.ncBorder
+        }
+    }
 
-            MouseArea { anchors.fill: parent }
+    //========================================================================//
+    //  TAILSCALE PANEL  (dropdown from the drawer, beside the Gita)          //
+    //========================================================================//
+    // State and every command live in TailscaleState.qml.
+    PanelWindow {
+        id: tsWin
+        visible: root.tsVisible
+        color: "transparent"
+        anchors { top: true; left: true; right: true; bottom: true }
+        exclusiveZone: 0
+        WlrLayershell.layer: WlrLayer.Top
+        WlrLayershell.namespace: "quickshell-tailscale"
+        WlrLayershell.keyboardFocus: root.tsVisible ? WlrKeyboardFocus.OnDemand : WlrKeyboardFocus.None
 
-            ColumnLayout {
-                id: audColLayout
-                anchors.fill: parent
-                anchors.margins: 14
-                spacing: 12
+        MouseArea { anchors.fill: parent; onClicked: root.tsVisible = false }
 
-                // ---------- header ----------
-                RowLayout {
-                    Layout.fillWidth: true
-                    spacing: 10
-                    Text {
-                        text: root.audMuted ? root.g.volumeOff : root.g.volume
-                        color: root.ncText
-                        font.family: root.ncFont
-                        font.pixelSize: root.ns(22)
-                    }
-                    Text {
-                        text: "Audio"
-                        color: root.ncText
-                        font.family: root.ncFont
-                        font.pixelSize: root.ns(13)
-                        font.weight: Font.Medium
-                    }
-                    Item { Layout.fillWidth: true }
-                    PanelIconBtn {
-                        glyph: root.g.cog
-                        onClicked: { root.audVisible = false; root.runOnCurrentWorkspace("kitty --title wiremix zsh -i -c wiremix"); }
-                    }
-                    // The header switch is master output mute: on = audible.
-                    ThemedToggle {
-                        checked: !root.audMuted
-                        onToggled: (v) => { if (root.audSink && root.audSink.audio) root.audSink.audio.muted = !v; }
-                    }
-                }
-
-                // ---------- OUTPUT ----------
-                RowLayout {
-                    Layout.fillWidth: true
-                    SectionLabel { text: "OUTPUT" }
-                    Item { Layout.fillWidth: true }
-                    SectionLabel { text: root.audVol + "%"; color: root.ncText }
-                }
-                Rectangle {
-                    Layout.fillWidth: true
-                    implicitHeight: 34
-                    radius: 10
-                    color: root.alpha(root.col7, 0.05)
-                    border.width: 1.5
-                    border.color: root.alpha(root.ncText, 0.32)
-                    ThemedSlider {
-                        anchors.fill: parent
-                        anchors.leftMargin: 12
-                        anchors.rightMargin: 12
-                        id: outSlider
-                        from: 0; to: 100
-                        Component.onCompleted: value = root.audVol
-                        Connections {
-                            target: root
-                            function onAudVolChanged() { if (!outSlider.pressed) outSlider.value = root.audVol; }
-                        }
-                        onMoved: root.audSetVol(root.audSink, value)
-                    }
-                }
-                ColumnLayout {
-                    Layout.fillWidth: true
-                    spacing: 6
-                    Repeater {
-                        model: root.audSinks
-                        delegate: PanelRow {
-                            required property var modelData
-                            glyph: root.audNodeIcon(modelData, true)
-                            label: root.audNodeLabel(modelData)
-                            active: root.audSink && root.audSink.id === modelData.id
-                            trailGlyph: (root.audSink && root.audSink.id === modelData.id) ? root.g.radioOn : root.g.radioOff
-                            onClicked: root.audSetSink(modelData)
-                        }
-                    }
-                }
-
-                PanelDivider {}
-
-                // ---------- INPUT ----------
-                RowLayout {
-                    Layout.fillWidth: true
-                    spacing: 8
-                    SectionLabel { text: "INPUT" }
-                    Item { Layout.fillWidth: true }
-                    // Without this the only sign of a muted mic is the dimmed
-                    // slider, with no way to fix it from here — and this
-                    // machine's default source ships muted.
-                    PanelIconBtn {
-                        implicitWidth: 26
-                        implicitHeight: 20
-                        glyph: root.audMicMuted ? root.g.micOff : root.g.mic
-                        onClicked: if (root.audSource && root.audSource.audio)
-                                       root.audSource.audio.muted = !root.audSource.audio.muted
-                    }
-                    SectionLabel { text: root.audMicVol + "%"; color: root.ncText }
-                }
-                Rectangle {
-                    Layout.fillWidth: true
-                    implicitHeight: 34
-                    radius: 10
-                    color: root.alpha(root.col7, 0.05)
-                    border.width: 1.5
-                    border.color: root.alpha(root.ncText, 0.32)
-                    ThemedSlider {
-                        anchors.fill: parent
-                        anchors.leftMargin: 12
-                        anchors.rightMargin: 12
-                        id: inSlider
-                        from: 0; to: 100
-                        Component.onCompleted: value = root.audMicVol
-                        Connections {
-                            target: root
-                            function onAudMicVolChanged() { if (!inSlider.pressed) inSlider.value = root.audMicVol; }
-                        }
-                        onMoved: root.audSetVol(root.audSource, value)
-                    }
-                }
-                // Live input level, straight off a pipewire peak monitor — the
-                // second bar under INPUT in the reference shot. Shows at a
-                // glance whether the selected mic is actually picking anything
-                // up (and it is what makes a muted-but-selected mic obvious).
-                Rectangle {
-                    Layout.fillWidth: true
-                    implicitHeight: 6
-                    radius: 3
-                    color: root.alpha(root.col7, 0.15)
-                    Rectangle {
-                        width: parent.width * Math.max(0, Math.min(1, root.audMicMuted ? 0 : audMicPeak.peak))
-                        height: parent.height
-                        radius: 3
-                        color: root.ncAccent
-                        Behavior on width { NumberAnimation { duration: 90 } }
-                    }
-                }
-                ColumnLayout {
-                    Layout.fillWidth: true
-                    spacing: 6
-                    Repeater {
-                        model: root.audSources
-                        delegate: PanelRow {
-                            required property var modelData
-                            glyph: root.audNodeIcon(modelData, false)
-                            label: root.audNodeLabel(modelData)
-                            active: root.audSource && root.audSource.id === modelData.id
-                            trailGlyph: (root.audSource && root.audSource.id === modelData.id) ? root.g.radioOn : root.g.radioOff
-                            onClicked: root.audSetSource(modelData)
-                        }
-                    }
-                }
-            }
+        TailscalePanel {
+            bar: root
+            // By x/y, not anchors: an anchor bound to `undefined` after
+            // holding an item is NOT released (measured 2026-10-31: left ->
+            // right kept both side anchors and stretched the card to 1386 px).
+            x: root.panelX(parent, width)
+            y: root.panelY(parent, height)
         }
     }
 
     //========================================================================//
     //  AGENTS PANEL  (dropdown from the robot icon)                          //
-    //  omarchy's agents dashboard in this repo's panel language: same         //
-    //  ncBg card / ncBorder outline / SectionLabel + PanelDivider as the      //
-    //  battery, wifi, bluetooth and audio dropdowns.                          //
     //========================================================================//
     PanelWindow {
         id: agentWin
@@ -7202,420 +5869,13 @@ Scope {
 
         MouseArea { anchors.fill: parent; onClicked: root.agentVisible = false }
 
-        Rectangle {
-            id: agentPanel
-            // Wider than the 300px control dropdowns: this one is a dashboard,
-            // and a limit row carries a title, a meter and a reset time on one
-            // line.
-            width: 340
-            // Placed by x/y, not anchors: an anchor bound to `undefined`
-            // after holding an item is NOT released (measured 2026-10-31 —
-            // after left -> right the card kept both side anchors and
-            // stretched to 1386 px wide; back on top it kept the bottom one
-            // and stood 805 px tall). See root.panelX/panelY.
+        AgentsPanel {
+            bar: root
+            // By x/y, not anchors: an anchor bound to `undefined` after
+            // holding an item is NOT released (measured 2026-10-31: left ->
+            // right kept both side anchors and stretched the card to 1386 px).
             x: root.panelX(parent, width)
             y: root.panelY(parent, height)
-            implicitHeight: agentCol.implicitHeight + 28
-            radius: 14
-            color: root.colBg
-            border.width: 2
-            border.color: root.ncBorder
-
-            MouseArea { anchors.fill: parent }      // swallow clicks (don't close)
-
-            ColumnLayout {
-                id: agentCol
-                anchors.fill: parent
-                anchors.margins: 14
-                spacing: 12
-
-                // ---------- header: the module, and when it gets used ----------
-                // Laid out after a reference Ahaan sent on 2026-10-19: the bot,
-                // "Agents", and the weekday that has carried the most tokens
-                // across every agent and account. The per-agent identity moved
-                // down to the section below the tabs, where it labels the
-                // accounts it owns.
-                RowLayout {
-                    Layout.fillWidth: true
-                    spacing: 10
-
-                    Text {
-                        text: root.g.robotOn
-                        color: root.ncText
-                        font.family: root.ncFont
-                        font.pixelSize: root.ns(24)
-                        horizontalAlignment: Text.AlignHCenter
-                        Layout.preferredWidth: root.ns(26)
-                    }
-                    ColumnLayout {
-                        spacing: 1
-                        Layout.fillWidth: true
-                        Text {
-                            text: "Agents"
-                            color: root.ncText
-                            font.family: root.ncFont
-                            font.pixelSize: root.ns(15)
-                            font.weight: Font.Medium
-                            Layout.fillWidth: true
-                        }
-                        Text {
-                            readonly property string day: root.agentBusiestDay()
-                            visible: day !== ""
-                            text: "BUSIEST DAY: " + day.toUpperCase()
-                            color: root.alpha(root.ncText, 0.5)
-                            font.family: root.ncFont
-                            font.pixelSize: root.ns(10)
-                            font.weight: Font.DemiBold
-                            font.letterSpacing: 1
-                            elide: Text.ElideRight
-                            Layout.fillWidth: true
-                        }
-                    }
-                    // Spins while a collector run is in flight, so a refresh
-                    // that takes a second to come back is visibly working
-                    // rather than apparently ignored.
-                    PanelIconBtn {
-                        glyph: root.g.refresh
-                        spinning: root.agentsBusy
-                        onClicked: root.agentRefresh("force")
-                    }
-                }
-
-                // ---------- subscription switch ----------
-                // Only earns its row when there is a choice to make: with one
-                // agent the section below already names it.
-                RowLayout {
-                    Layout.fillWidth: true
-                    spacing: 8
-                    visible: root.agents.length > 1
-                    Repeater {
-                        model: root.agents
-                        delegate: PanelTextBtn {
-                            required property var modelData
-                            required property int index
-                            label: modelData.name
-                            accent: index === root.agentIndex
-                            onClicked: root.agentSelect(index)
-                        }
-                    }
-                }
-
-                PanelDivider {}
-
-                // ---------- the agent: mark and name ----------
-                // An agent may ship its own mark at assets/<id>.svg — the
-                // one place in the module where an agent gets to look like
-                // itself. Nothing requires it: Image reports Error for a
-                // file that is not there and the bar glyph takes over, so
-                // a collector with no artwork still gets a heading.
-                // Qt.resolvedUrl is relative to THIS file, so it follows
-                // the shell whether it runs from the repo or ~/.config.
-                RowLayout {
-                    Layout.fillWidth: true
-                    spacing: 9
-
-                    Item {
-                        visible: root.agent !== null
-                        Layout.preferredWidth: root.ns(18)
-                        Layout.preferredHeight: root.ns(18)
-
-                        Image {
-                            id: agentMark
-                            anchors.fill: parent
-                            source: root.agent ? Qt.resolvedUrl("assets/" + root.agent.id + ".svg") : ""
-                            // SVGs rasterize at sourceSize, so ask for 2x and
-                            // let it scale down — at 1x the mark is mush on a
-                            // HiDPI screen.
-                            sourceSize.width: root.ns(36)
-                            sourceSize.height: root.ns(36)
-                            fillMode: Image.PreserveAspectFit
-                            smooth: true
-                        }
-                        Text {
-                            anchors.centerIn: parent
-                            visible: agentMark.status !== Image.Ready
-                            text: root.g.robotOn
-                            color: root.ncText
-                            font.family: root.ncFont
-                            font.pixelSize: root.ns(16)
-                        }
-                    }
-                    Text {
-                        // Reachable for a second or two on a first-ever run:
-                        // the icon appears with the process, the record
-                        // lands when the collector kicked off by
-                        // onAgentRunningChanged comes back.
-                        text: root.agent ? root.agent.name
-                              : root.agentsBusy ? "Collecting usage…" : "No usage recorded yet"
-                        color: root.agent ? root.ncText : root.alpha(root.ncText, 0.45)
-                        font.family: root.ncFont
-                        font.pixelSize: root.ns(13)
-                        font.weight: Font.DemiBold
-                        elide: Text.ElideRight
-                        Layout.fillWidth: true
-                    }
-                }
-
-                // ---------- one block per account ----------
-                // Name · plan, ACTIVE when a live process of this agent was
-                // started on this account's config dir (agentAccountLive), and
-                // a meter per rate-limit window with the time until it resets.
-                Repeater {
-                    model: root.agent ? root.agent.accounts : []
-                    delegate: ColumnLayout {
-                        id: agentAcct
-                        required property var modelData
-                        required property int index
-                        readonly property bool live: root.agentAccountLive(root.agent ? root.agent.id : "", modelData)
-                        readonly property var rows: root.agentLimitRows(modelData)
-                        Layout.fillWidth: true
-                        Layout.topMargin: index > 0 ? 6 : 0
-                        spacing: 8
-
-                        RowLayout {
-                            Layout.fillWidth: true
-                            spacing: 6
-                            Text {
-                                text: agentAcct.modelData.name
-                                color: root.ncText
-                                font.family: root.ncFont
-                                font.pixelSize: root.ns(12)
-                                font.weight: Font.DemiBold
-                                elide: Text.ElideRight
-                                Layout.maximumWidth: root.ns(150)
-                            }
-                            // The plan — or, when the limits could not be read,
-                            // why, because that matters more than the tier.
-                            Text {
-                                readonly property string status: agentAcct.modelData.usageStatusText
-                                visible: text !== ""
-                                text: status !== "" ? "· " + status
-                                      : agentAcct.modelData.tierLabel !== "" ? "· " + agentAcct.modelData.tierLabel : ""
-                                color: status !== "" ? root.colWarning : root.alpha(root.ncText, 0.5)
-                                font.family: root.ncFont
-                                font.pixelSize: root.ns(10)
-                                elide: Text.ElideRight
-                                Layout.fillWidth: true
-                            }
-                            Item { Layout.fillWidth: true; visible: !agentAcct.modelData.tierLabel && !agentAcct.modelData.usageStatusText }
-                            // A filled chip rather than tinted text: ncAccent is
-                            // a fill, not a text colour (see the map's theme
-                            // note — on some palettes it is darker than the
-                            // foreground and tinted text reads as disabled).
-                            Rectangle {
-                                visible: agentAcct.live
-                                radius: 6
-                                color: root.ncAccent
-                                implicitWidth: agentActive.implicitWidth + 12
-                                implicitHeight: agentActive.implicitHeight + 4
-                                Text {
-                                    id: agentActive
-                                    anchors.centerIn: parent
-                                    text: "ACTIVE"
-                                    color: root.contrastText(root.ncAccent)
-                                    font.family: root.ncFont
-                                    font.pixelSize: root.ns(9)
-                                    font.weight: Font.DemiBold
-                                    font.letterSpacing: 0.8
-                                }
-                            }
-                        }
-
-                        Repeater {
-                            model: agentAcct.rows
-                            delegate: RowLayout {
-                                required property var modelData
-                                readonly property bool alarming: modelData.percent >= 0.9
-                                readonly property real remaining: root.agentResetMs(modelData)
-                                readonly property real pace: root.agentLimitPace(modelData)
-                                Layout.fillWidth: true
-                                spacing: 7
-
-                                // Model-scoped windows are titled after the
-                                // model ("Fable Weekly") and run long, so the
-                                // title is what gives way.
-                                Text {
-                                    text: modelData.title
-                                    color: root.alpha(root.ncText, 0.8)
-                                    font.family: root.ncFont
-                                    font.pixelSize: root.ns(11)
-                                    elide: Text.ElideRight
-                                    Layout.preferredWidth: root.ns(52)
-                                }
-
-                                Item {
-                                    Layout.fillWidth: true
-                                    implicitHeight: 10
-
-                                    Rectangle {
-                                        anchors.verticalCenter: parent.verticalCenter
-                                        width: parent.width
-                                        height: 5
-                                        radius: 2.5
-                                        color: root.alpha(root.col7, 0.15)
-                                        Rectangle {
-                                            visible: modelData.percent > 0
-                                            width: Math.max(height, parent.width * Math.max(0, Math.min(1, modelData.percent)))
-                                            height: parent.height
-                                            radius: parent.radius
-                                            color: alarming ? root.colCritical : root.ncText
-                                            Behavior on width { NumberAnimation { duration: 160; easing.type: Easing.OutCubic } }
-                                        }
-                                    }
-                                    // Where an even spend would have the fill by
-                                    // now. Past it, the window is being spent
-                                    // faster than it refills.
-                                    Rectangle {
-                                        visible: pace >= 0
-                                        x: Math.max(0, Math.min(parent.width - width, Math.round(parent.width * pace) - 1))
-                                        width: 2
-                                        height: parent.height
-                                        radius: 1
-                                        color: root.alpha(root.ncText, 0.6)
-                                    }
-                                }
-
-                                // Red at the same 90% the fill goes red at.
-                                Text {
-                                    text: Math.round(modelData.percent * 100) + "%"
-                                    color: alarming ? root.colCritical : root.ncText
-                                    font.family: root.ncFont
-                                    font.pixelSize: root.ns(10)
-                                    font.weight: Font.DemiBold
-                                    horizontalAlignment: Text.AlignRight
-                                    Layout.preferredWidth: root.ns(30)
-                                }
-                                Text {
-                                    text: remaining > 0 ? root.agentFmtDuration(remaining) : ""
-                                    color: root.alpha(root.ncText, 0.55)
-                                    font.family: root.ncFont
-                                    font.pixelSize: root.ns(10)
-                                    horizontalAlignment: Text.AlignRight
-                                    Layout.preferredWidth: root.ns(46)
-                                }
-                            }
-                        }
-
-                        // What to do about a status on the name line, and only
-                        // when there is one. fillWidth + wrap, both required:
-                        // a Text with neither overflows the card.
-                        Text {
-                            visible: agentAcct.modelData.usageStatusText !== "" && agentAcct.modelData.authHelpText !== ""
-                            text: agentAcct.modelData.authHelpText
-                            color: root.alpha(root.ncText, 0.6)
-                            font.family: root.ncFont
-                            font.pixelSize: root.ns(9)
-                            wrapMode: Text.WordWrap
-                            Layout.fillWidth: true
-                        }
-                    }
-                }
-
-                // ---------- nothing on record yet ----------
-                // An agent earns a tab by running, not only by having usage
-                // (see agentHasData), so this tab can legitimately have no
-                // numbers in it at all — a fresh install, or one that has not
-                // been signed in to. Say so, rather than leaving a heading
-                // over nothing.
-                Text {
-                    Layout.fillWidth: true
-                    visible: root.agent && !root.agentHasData(root.agent)
-                    text: root.agentsBusy ? "Collecting usage…" : "No usage recorded yet"
-                    color: root.alpha(root.ncText, 0.45)
-                    font.family: root.ncFont
-                    font.pixelSize: root.ns(10)
-                    wrapMode: Text.WordWrap
-                }
-
-                // ---------- tokens by model ----------
-                PanelDivider { visible: agentModels.visible }
-
-                ColumnLayout {
-                    id: agentModels
-                    Layout.fillWidth: true
-                    spacing: 6
-                    readonly property var rows: root.agentModelRows(root.agent)
-                    visible: rows.length > 0
-
-                    SectionLabel { text: "TOKENS BY MODEL" }
-
-                    Repeater {
-                        model: agentModels.rows
-                        delegate: Rectangle {
-                            id: agentModelBox
-                            required property var modelData
-                            Layout.fillWidth: true
-                            Layout.preferredHeight: 28
-                            radius: 8
-                            color: root.alpha(root.col7, 0.06)
-
-                            // The share bar fills the row BEHIND the label
-                            // rather than stacking under it, which is what keeps
-                            // the whole dashboard on one screen. Scaled to the
-                            // heaviest model, so the top row is always full —
-                            // the same scale-to-peak the week above uses.
-                            //
-                            // Never narrower than two radii. Qt clamps a
-                            // rectangle's radius to half its width, so a share
-                            // under 16px (Sonnet at ~0.014 of Opus) drew as a
-                            // thin sliver whose corners no longer matched the
-                            // row's, sticking out past them (reported
-                            // 2026-10-20). Clipping it square at the share
-                            // fixed that but gave every fill an abrupt
-                            // vertical end, which Ahaan rejected the same day.
-                            // At two radii the fill's left corners are exactly
-                            // the row's, so it can never leave the row, and
-                            // its right end is always round. A tiny share
-                            // overstates itself by at most 16px.
-                            Rectangle {
-                                anchors.left: parent.left
-                                height: parent.height
-                                radius: parent.radius
-                                visible: modelData.total > 0
-                                width: Math.max(parent.radius * 2, parent.width * Math.max(0, Math.min(1,
-                                    modelData.total / Math.max(1, agentModels.rows[0].total))))
-                                color: root.alpha(root.ncAccent, 0.22)
-                                Behavior on width { NumberAnimation { duration: 160; easing.type: Easing.OutCubic } }
-                            }
-
-                            Text {
-                                anchors.left: parent.left
-                                anchors.leftMargin: 9
-                                anchors.right: agentModelTokens.left
-                                anchors.rightMargin: 8
-                                anchors.verticalCenter: parent.verticalCenter
-                                text: modelData.name
-                                color: root.ncText
-                                font.family: root.ncFont
-                                font.pixelSize: root.ns(11)
-                                elide: Text.ElideRight
-                            }
-                            Text {
-                                id: agentModelTokens
-                                anchors.right: parent.right
-                                anchors.rightMargin: 9
-                                anchors.verticalCenter: parent.verticalCenter
-                                text: root.agentFmtTokens(modelData.total)
-                                color: root.alpha(root.ncText, 0.6)
-                                font.family: root.ncFont
-                                font.pixelSize: root.ns(11)
-                                font.weight: Font.DemiBold
-                            }
-                        }
-                    }
-                }
-
-                // ---------- footer ----------
-                Text {
-                    Layout.fillWidth: true
-                    visible: text !== ""
-                    text: root.agentsError
-                    color: root.colWarning
-                    font.family: root.ncFont
-                    font.pixelSize: root.ns(9)
-                    horizontalAlignment: Text.AlignHCenter
-                }
-            }
         }
     }
 

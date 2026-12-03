@@ -44,13 +44,6 @@
       "separator": false
     },
     {
-      "name": "Papers",
-      "icon": "org.gnome.Papers",
-      "command": "papers",
-      "windowClass": "org.gnome.Papers",
-      "separator": false
-    },
-    {
       "name": "Gmail",
       "icon": "/home/USER/.local/share/icons/webapps/gmail.svg",
       "command": "chromium --app=https://mail.google.com/mail/u/1/#inbox",

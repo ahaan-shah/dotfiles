@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=easycalc
+GenericName=Calculator
+Comment=Small keyboard-driven calculator: basic, advanced and scientific
+Exec=/home/USER/.local/bin/easycalc
+Icon=easycalc
+Terminal=false
+Categories=Utility;Calculator;
+Keywords=calculator;math;scientific;
+StartupWMClass=easycalc

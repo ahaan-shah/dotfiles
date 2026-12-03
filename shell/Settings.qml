@@ -9,10 +9,11 @@ import Quickshell.Io
 //
 // Structure mirrors settingsmenu.txt:
 //
-//   Install  -> Package / AUR / Web app
-//   Remove   -> Package / Web app
+//   Install  -> Package / AUR / Flatpak / Web app
+//   Remove   -> Package / Flatpak / Web app
 //   Update
 //   Setup    -> Monitors / Keybindings / Window rules / Shell (Bar, Dock, App switcher) / AI / Defaults
+//               (Monitors is scripts/monitors.py's listing, drawn like Window rules)
 //   Fonts    -> every installed family
 //   Icons    -> every installed icon theme
 //   Theme    -> every installed GTK theme
@@ -90,8 +91,8 @@ QtObject {
         "": {
             title: "Settings", icon: "󰒓",
             rows: [
-                { id: "install", icon: "󰏔", title: "Install", kind: "menu",   sub: "packages, AUR, web apps" },
-                { id: "remove",  icon: "󰩺", title: "Remove",  kind: "menu",   sub: "packages, web apps" },
+                { id: "install", icon: "󰏔", title: "Install", kind: "menu",   sub: "packages, AUR, Flatpak, web apps" },
+                { id: "remove",  icon: "󰩺", title: "Remove",  kind: "menu",   sub: "packages, Flatpak, web apps" },
                 { id: "update",  icon: "󰚰", title: "Update",  kind: "action" },
                 // Above Setup, and the split between them is the point: Setup
                 // changes how the desktop BEHAVES and the change persists;
@@ -118,6 +119,7 @@ QtObject {
             rows: [
                 { id: "pkg",    icon: "󰏖", title: "Package", kind: "action" },
                 { id: "aur",    icon: "󰣇", title: "AUR",     kind: "action" },
+                { id: "flatpak", icon: "󰏗", title: "Flatpak", kind: "action" },
                 { id: "webapp", icon: "󰖟", title: "Web App", kind: "action" }
             ]
         },
@@ -126,6 +128,7 @@ QtObject {
             title: "Remove", icon: "󰩺",
             rows: [
                 { id: "pkg",    icon: "󰏖", title: "Package", kind: "action" },
+                { id: "flatpak", icon: "󰏗", title: "Flatpak", kind: "action" },
                 { id: "webapp", icon: "󰖟", title: "Web App", kind: "action" }
             ]
         },
@@ -267,7 +270,7 @@ QtObject {
         "setup": {
             title: "Setup", icon: "󰒓",
             rows: [
-                { id: "monitors",    icon: "󰍹", title: "Monitors",        kind: "action" },
+                { id: "monitors",    icon: "󰍹", title: "Monitors",        kind: "menu", sub: "resolution, refresh rate, scale, rotation, arrangement, mirroring" },
                 { id: "keybindings", icon: "󰌌", title: "Keybindings",     kind: "menu", sub: "every bind, searchable" },
                 { id: "windowrules", icon: "󰖯", title: "Window rules",    kind: "menu", sub: "borders, gaps, rounding, opacity, blur, animation" },
                 { id: "shell",       icon: "󰨇", title: "Shell",           kind: "menu", sub: "bar, dock, app switcher" },
@@ -334,6 +337,7 @@ QtObject {
                 { id: "volume",     icon: "", title: "Volume",           kind: "check", island: "right" },
                 { id: "display",    icon: "󰍹", title: "Display",          kind: "check", island: "right" },
                 { id: "gita",       icon: "󰗚", title: "Gita",             kind: "check", island: "right" },
+                { id: "tailscale",  icon: "󰖂", title: "Tailscale",        kind: "check", island: "right" },
                 { id: "agents",     icon: "󰚩", title: "Agent panel",      kind: "check", island: "right" },
                 { id: "bluetooth",  icon: "󰂯", title: "Bluetooth",        kind: "check", island: "right" },
                 { id: "network",    icon: "", title: "Network",          kind: "check", island: "right" },
@@ -357,6 +361,9 @@ QtObject {
         "setup/shell/dock": {
             title: "Dock", icon: "󰣆",
             rows: [
+                // The master switch (2026-11-23). Off unloads the dock from
+                // the shell (MacShell.qml's LazyLoader), not just hides it.
+                { id: "enabled",  icon: "󰣆", title: "Dock",        kind: "toggle" },
                 { id: "autohide", icon: "󰈉", title: "Always hide", kind: "toggle" },
                 { id: "position", icon: "󰹑", title: "Position",    kind: "menu", sub: "bottom, left or right of the screen" }
             ]
@@ -446,7 +453,12 @@ QtObject {
             title: "AI", icon: "󰧑",
             rows: [
                 { id: "enabled", icon: "󰚩", title: "Enable EVE",         kind: "toggle" },
-                { id: "model",   icon: "󰙴", title: "Model",              kind: "menu", sub: "which Claude EVE talks to" }
+                { id: "model",   icon: "󰙴", title: "Model",              kind: "menu", sub: "which Claude EVE talks to" },
+                // Left/Right step 1..30 days and wrap. Lowering it deletes the
+                // chats past the new age the next time the pill opens.
+                { id: "keep",    icon: "󰃰", title: "Keep chats for",     kind: "cycle",
+                  options: Array.from({ length: 30 }, (_, i) => String(i + 1)),
+                  labels: Array.from({ length: 30 }, (_, i) => (i + 1) + (i ? " days" : " day")) }
             ]
         },
 
@@ -726,7 +738,22 @@ QtObject {
         // knows none of the hyprctl option paths, none of the bounds, and
         // nothing about how a value is applied or made to persist.
         "setup/windowrules": { title: "Window rules", icon: "󰖯", list: "winrules",
-                               width: 620, noGroup: true }
+                               width: 620, noGroup: true },
+
+        // ── Monitors ──────────────────────────────────────────────────────
+        // Was an action row that launched nwg-displays until 2026-11-18. That
+        // wrote ~/.config/hypr/monitors.lua, which hyprland.lua never read, so
+        // nothing set there outlived a reload (Ahaan: "monitors inside
+        // settingsmenu is useless"). scripts/monitors.py is the whole back end
+        // now and prints window-rules.sh's columns, so this page is drawn by
+        // the same machinery: cycle rows for resolution, refresh rate, scale,
+        // rotation, position, mirror and adaptive sync, a switch for on/off.
+        //
+        // One screen connected: its rows sit on this page directly. More than
+        // one: each screen is a door (the script's `group` column, folded by
+        // _regroup as Window rules' Animations is), its trail saying what it
+        // is running. Ctrl+R forgets the selected screen's settings.
+        "setup/monitors": { title: "Monitors", icon: "󰍹", list: "monitors", width: 560 }
     })
 
     // Raised when a row needs root. Finder closes the menu and puts the
@@ -791,14 +818,20 @@ QtObject {
         // animation) become one "Animations" menu row, placed where its first
         // member was. Ahaan, 2026-11-11, asked for the per-animation lengths
         // "under the animations section"; 21 rows on one page was too many.
-        if (page.list === "winrules") {
+        if (page.list === "winrules" || page.list === "monitors") {
             const top = [], byGroup = ({})
             for (let i = 0; i < rows.length; i++) {
                 const g = rows[i].group || ""
                 if (g === "") { top.push(rows[i]); continue }
                 if (byGroup[g] === undefined) {
                     byGroup[g] = []
-                    top.push({ id: g, icon: page.icon || "󰒓", title: g, kind: "menu", trail: "" })
+                    // A monitor's door wears a laptop for the built-in panel
+                    // and a screen for the rest, and its trail is what the
+                    // screen is running ("2560×1440 · 144 Hz · 1×"), which
+                    // monitors.py puts on every row as gtrail.
+                    const builtIn = page.list === "monitors" && /^(eDP|LVDS|DSI)/.test(rows[i].id)
+                    top.push({ id: g, icon: builtIn ? "󰌢" : (page.icon || "󰒓"), title: g, kind: "menu",
+                               trail: rows[i].gtrail || "" })
                 }
                 byGroup[g].push(rows[i])
             }
@@ -808,7 +841,7 @@ QtObject {
                 const ms = byGroup[top[i].id]
                 if (top[i].kind !== "menu" || !ms) continue
                 const sw = ms.find(r => r.kind === "toggle")
-                if (sw) top[i].trail = sw.active ? "on" : "off"
+                if (sw && page.list === "winrules") top[i].trail = sw.active ? "on" : "off"
             }
             return { top: top, byGroup: byGroup }
         }
@@ -1076,6 +1109,9 @@ QtObject {
         if (key === "setup/shell/dock" && r.id === "position")
             return { id: r.id, icon: r.icon, title: r.title, kind: r.kind, sub: r.sub,
                      trail: root.dockPosition.charAt(0).toUpperCase() + root.dockPosition.substring(1) }
+        if (key === "setup/shell/dock" && r.id === "enabled")
+            return { id: r.id, icon: r.icon, title: r.title, kind: r.kind,
+                     sub: r.sub || "", active: UiConfig.dockEnabled !== "off", pending: false }
         if (key === "setup/shell/dock" && r.id === "autohide") {
             const always = UiConfig.dockHide === "always"
             return { id: r.id, icon: r.icon, title: r.title, kind: r.kind,
@@ -1114,6 +1150,8 @@ QtObject {
         if (key === "setup/ai" && r.id === "model")
             return { id: r.id, icon: r.icon, title: r.title, kind: r.kind, sub: r.sub,
                      trail: ({ sonnet: "Sonnet 5.5", haiku: "Haiku 5.5", opus: "Opus 5.5" })[root.aiModel] }
+        if (key === "setup/ai" && r.id === "keep")
+            return Object.assign({}, r, { value: root.aiKeepDays })
         if (key === "setup/ai/model")
             return { id: r.id, icon: r.icon, title: r.title, kind: r.kind, sub: r.sub,
                      value: r.id, active: r.id === root.aiModel }
@@ -1186,7 +1224,11 @@ QtObject {
                 const hay = (r.title + " " + (r.sub || "") + " " + (r.detail || "")).toLowerCase()
                 const at = hay.indexOf(q)
                 if (at < 0) continue
-                const path = (key === scopeKey) ? "" : root.crumb(key).slice(1).join(" › ")
+                // A row on a group sub-page names its group too: with two
+                // screens, "Resolution" answers twice, and the trail is the only
+                // thing saying which screen each one is.
+                const path = [(key === scopeKey) ? "" : root.crumb(key).slice(1).join(" › "),
+                              r.group || ""].filter(x => x !== "").join(" › ")
                 out.push({
                     id: r.id, icon: r.icon, iconFont: r.iconFont || "",
                     title: r.title, kind: r.kind,
@@ -1305,6 +1347,11 @@ QtObject {
         // from a terminal both move this behind our back, so the page reads it
         // rather than trusting what it last saw.
         if (key === "system" || key === "system/powerprofile") PowerProfiles.refresh()
+        // A screen can be plugged in or out with the menu open, and a change
+        // on one screen's page moves another's (arrangement). Re-read without
+        // emptying the list first — see refreshMonitors.
+        if (root.listPageKeyOf(key) === root.monKey && root.lists[root.monKey] !== undefined)
+            root.refreshMonitors()
         // The by-palette wallpaper page is the one listing that goes stale
         // while the menu is OPEN: the palette can be changed a few rows away,
         // on Theme -> Palette, and the page IS that palette's directory — so
@@ -1350,6 +1397,7 @@ QtObject {
         const p = root.pages[key]
         const q = root._q(root.scriptDir)
         const cmd = (p.list === "winrules")        ? q + "/window-rules.sh list"
+                  : (p.list === "monitors")        ? q + "/monitors.py list"
                   : (p.list === "keybinds")        ? q + "/list-keybinds.sh"
                   : (p.list === "fw-zones")        ? q + "/firewall.sh zones"
                   : (p.list === "fw-services")     ? q + "/firewall.sh services"
@@ -1467,7 +1515,7 @@ QtObject {
         for (let i = 0; i < lines.length; i++) {
             if (!lines[i].trim()) continue
             const f = lines[i].split("\t")
-            if (p.list === "winrules") {
+            if (p.list === "winrules" || p.list === "monitors") {
                 // key  label  description  kind  value  unit  min  max  step
                 //
                 // No subtitle, since 2026-10-29 — Ahaan: "remove all this
@@ -1482,17 +1530,27 @@ QtObject {
                 // ‹ value › stepped by Left/Right. The options come from the
                 // script's table, so this page still names none of them —
                 // Window mode (floating|tiling|scrolling) is the only one.
-                const opts = kind.indexOf("enum:") === 0 ? kind.slice(5).split("|") : null
+                // An option may carry its own label, `value=Label`, since
+                // monitors.py (2026-11-18): "right:eDP-1" is a value and
+                // "Right of Built-in" is what to show. Without one, the
+                // value capitalised, which is all Window mode needs.
+                const raw = kind.indexOf("enum:") === 0 ? kind.slice(5).split("|") : null
+                const opts = raw ? raw.map(o => o.split("=")[0]) : null
                 out.push({
                     id: f[0], icon: "", title: f[1] || f[0], sub: "", detail: f[2] || "",
                     kind: opts ? "cycle" : kind === "bool" ? "toggle" : "value",
                     options: opts || undefined,
-                    labels: opts ? opts.map(o => o.charAt(0).toUpperCase() + o.slice(1)) : undefined,
+                    labels: raw ? raw.map(o => o.indexOf("=") > 0 ? o.slice(o.indexOf("=") + 1)
+                                                                : o.charAt(0).toUpperCase() + o.slice(1))
+                                : undefined,
                     value: f[4] || "", unit: f[5] || "",
                     min: f[6] || "", max: f[7] || "", step: f[8] || "",
                     // The sub-page this row lives on, or "" for the page
                     // itself. See _regroup's winrules branch.
                     group: f[9] || "",
+                    // monitors.py only: what the screen is running, for the
+                    // trail of its door. Same on every row of one screen.
+                    gtrail: f[10] || "",
                     // A toggle reads its state from `active`, like every other
                     // toggle in this file, rather than from the string.
                     active: f[4] === "true"
@@ -2005,6 +2063,8 @@ QtObject {
     // Anything but the three known names is Sonnet, so a typo in ui.conf
     // ticks a real row — and is what chat.py falls back to as well.
     readonly property string aiModel: ["sonnet", "haiku", "opus"].indexOf(UiConfig.aiModel) >= 0 ? UiConfig.aiModel : "sonnet"
+    // 1..30 whole days; anything else in ui.conf shows as the 7 chat.py uses.
+    readonly property string aiKeepDays: /^([1-9]|[12][0-9]|30)$/.test(UiConfig.aiKeepDays) ? UiConfig.aiKeepDays : "7"
     // Anything but "advanced" is Basic: a typo never widens what EVE can do.
 
     // A "cycle" row: Left/Right (dir -1/+1) step through row.options and
@@ -2016,8 +2076,10 @@ QtObject {
         const next = opts[(i + dir + opts.length) % opts.length]
         if (key === "setup/notifications" && row.id === "duration") NotifState.setPref("NOTIF_DURATION", next)
         if (key === "setup/shell/switcher" && row.id === "special") root.setDockPref("SWITCHER_SPECIAL", next)
+        if (key === "setup/ai" && row.id === "keep") root.setDockPref("AI_KEEP_DAYS", next)
         // Also on a group sub-page (Window rules > Animations).
         if (root.listPageKeyOf(key) === root.winKey) root.setWindowRule(row.id, next)
+        if (root.listPageKeyOf(key) === root.monKey) root.setMonitor(row.id, next)
     }
 
     function setDockPref(key, val) {
@@ -2025,6 +2087,7 @@ QtObject {
         // UiConfig's own read of the file lands the same value a moment later.
         if (key === "DOCK_AUTOHIDE") UiConfig.dockHide     = val
         if (key === "DOCK_POSITION") UiConfig.dockPosition = val
+        if (key === "DOCK_ENABLED")  UiConfig.dockEnabled  = val
         if (key === "SWITCHER_SPECIAL") UiConfig.switcherSpecial = val
         if (key === "BAR_POSITION") UiConfig.barPosition = val
         if (key === "BAR_HIDDEN") UiConfig.barHidden = val
@@ -2033,6 +2096,7 @@ QtObject {
         if (key === "AI_ENABLED") UiConfig.aiEnabled = val
         if (key === "AI_MODEL") UiConfig.aiModel = val
         if (key === "AI_LEVEL") UiConfig.aiLevel = val
+        if (key === "AI_KEEP_DAYS") UiConfig.aiKeepDays = val
         root._sh(root._q(root.scriptDir + "/ui-prefs.sh") + " set " + key + " " + root._q(val))
     }
 
@@ -2059,6 +2123,10 @@ QtObject {
             root.setDockPref("BAR_AUTOHIDE", row.active === true ? "off" : "on")
             return
         }
+        if (key === "setup/shell/dock" && row.id === "enabled") {
+            root.setDockPref("DOCK_ENABLED", row.active === true ? "off" : "on")
+            return
+        }
         if (key === "setup/shell/dock" && row.id === "autohide") {
             root.setDockPref("DOCK_AUTOHIDE", row.active === true ? "overlap" : "always")
             return
@@ -2070,6 +2138,10 @@ QtObject {
             const want = (root.fwState.RUNNING === "yes") ? "off" : "on"
             root._fwAuth(want === "on" ? "Turning the firewall on"
                                        : "Turning the firewall off", want)
+            return
+        }
+        if (root.listPageKeyOf(key) === root.monKey) {
+            root.setMonitor(row.id, row.active === true ? "false" : "true")
             return
         }
         // The page or one of its group sub-pages (Animations).
@@ -2256,6 +2328,123 @@ QtObject {
         }
     }
 
+    // ── monitors ──────────────────────────────────────────────────────────
+    // Window rules' shape — patch the row on the press, run the script behind
+    // it, queue and coalesce rather than drop — with one difference: the page
+    // is ALWAYS read back after a set. A monitor's rows depend on each other
+    // (a new resolution has its own refresh rates and its own clean scales; a
+    // rotation moves the screen beside it), so the script's listing is the
+    // only thing that knows what every row now says.
+    readonly property string monKey: "setup/monitors"
+    property string monError: ""
+    property var _monQueue: []          // [[id, value]], one entry per row id
+
+    function setMonitor(id, value) {
+        root.monError = ""
+        root._patchMonRow(id, value)
+        const q = root._monQueue.filter(e => e[0] !== id)
+        q.push([id, value])
+        root._monQueue = q
+        if (!monProc.running) root._runMonitorNext()
+    }
+
+    function _runMonitorNext() {
+        if (root._monQueue.length === 0) { root.refreshMonitors(); return }
+        const e = root._monQueue[0]
+        root._monQueue = root._monQueue.slice(1)
+        const cut = e[0].indexOf("|")
+        if (cut < 0) { root._runMonitorNext(); return }
+        monProc.command = ["bash", "-c",
+            root._q(root.scriptDir + "/monitors.py") + " set " + root._q(e[0].substring(0, cut))
+            + " " + root._q(e[0].substring(cut + 1)) + " " + root._q(e[1]) + " 2>&1 >/dev/null"]
+        monProc.running = true
+    }
+
+    function _patchMonRow(id, value) {
+        const cur = root.lists[root.monKey]
+        if (!cur) return
+        const next = ({})
+        for (const k in root.lists) next[k] = root.lists[k]
+        next[root.monKey] = cur.map(r => r.id !== id ? r
+                                    : Object.assign({}, r, { value: value, active: value === "true" }))
+        root.lists = next
+        root._setGrouped(root.monKey, root._regroup(root.monKey))
+    }
+
+    // Forget one screen: monitors.py drops its record and reloads the config,
+    // which is the only way to clear the runtime rules this session's sets
+    // added. `id` is a row id ("DP-2|SCALE") or a door's group title.
+    function resetMonitor(id) {
+        let rid = id
+        if (rid.indexOf("|") < 0) {
+            const ms = ((root.grouped[root.monKey] || ({})).byGroup || ({}))[rid] || []
+            rid = ms.length ? ms[0].id : ""
+        }
+        const cut = rid.indexOf("|")
+        if (cut < 0 || monProc.running) return
+        root.monError = ""
+        root._monQueue = []
+        root._monWasReset = true
+        monProc.command = ["bash", "-c",
+            root._q(root.scriptDir + "/monitors.py") + " reset " + root._q(rid.substring(0, cut))
+            + " 2>&1 >/dev/null"]
+        monProc.running = true
+    }
+
+    property bool _monWasReset: false
+    property var _monSettle: Timer {
+        id: monSettle
+        interval: 400
+        repeat: false
+        onTriggered: root.refreshMonitors()
+    }
+
+    property var _monProc: Process {
+        id: monProc
+        running: false
+        // stderr only, as winProc: anything here is a refusal or a warning.
+        stdout: StdioCollector {
+            id: monOut
+            onStreamFinished: {
+                const t = (monOut.text || "").trim().split("\n").filter(l => l !== "")
+                if (t.length) root.monError = t[t.length - 1].replace(/^monitors:\s*/, "")
+                // A reset ends in `hyprctl reload`, and the config is not
+                // re-parsed the instant that returns: the keybinds page waits
+                // 300 ms for the same reason. Every other set reads back now.
+                if (root._monWasReset) { root._monWasReset = false; monSettle.restart(); return }
+                root._runMonitorNext()
+            }
+        }
+    }
+
+    // Replaces the cached listing when the read lands instead of emptying it
+    // first (refresh() does that, and the list visibly blinks). Its own
+    // Process, so a read never waits behind the prefetch queue or races it.
+    property bool _monAgain: false
+    function refreshMonitors() {
+        if (monListProc.running) { root._monAgain = true; return }
+        monListProc.running = true
+    }
+    property var _monListProc: Process {
+        id: monListProc
+        running: false
+        command: ["bash", "-c", root._q(root.scriptDir + "/monitors.py") + " list 2>/dev/null"]
+        stdout: StdioCollector {
+            id: monListOut
+            onStreamFinished: {
+                // A failed read (hyprctl mid-reload) keeps what is on screen.
+                if ((monListOut.text || "").trim() !== "") {
+                    const next = ({})
+                    for (const k in root.lists) next[k] = root.lists[k]
+                    next[root.monKey] = root._parseList(root.monKey, monListOut.text)
+                    root.lists = next
+                    root._setGrouped(root.monKey, root._regroup(root.monKey))
+                }
+                if (root._monAgain) { root._monAgain = false; monListProc.running = true }
+            }
+        }
+    }
+
     property var _winSettleTimer: Timer {
         id: winSettle
         // A reset re-parses hyprland.lua, and the values that produces are not
@@ -2323,8 +2512,10 @@ QtObject {
         // with hold = false end in a "press any key" of their own.
         case "install/pkg":     root._term("pkg-install",     "pkg-install.sh",     true);  break
         case "install/aur":     root._term("pkg-aur-install", "pkg-aur-install.sh", true);  break
+        case "install/flatpak": root._term("flatpak-install", "flatpak-install.sh", true);  break
         case "install/webapp":  root._term("webapp-install",  "webapp-install.sh",  false); break
         case "remove/pkg":      root._term("pkg-remove",      "pkg-remove.sh",      true);  break
+        case "remove/flatpak":  root._term("flatpak-remove",  "flatpak-remove.sh",  true);  break
         case "remove/webapp":   root._term("webapp-remove",   "webapp-remove.sh",   false); break
         case "update":          root._term("system-update",   "system-update.sh",   true);  break
         // The sigil (About.qml), not fastfetch in a kitty any more (2026-10-21,
@@ -2374,13 +2565,6 @@ QtObject {
             root._sh(root._q(root.scriptDir + "/screenrecord.sh") + " stop")
             break
 
-        case "setup/monitors":
-            // nwg-displays, not a panel of our own: it is what wrote the
-            // monitors.lua the compositor is running, and it is the only thing
-            // that writes that file. A second editor would be a second source of
-            // truth for the same file.
-            root._sh("nwg-displays")
-            break
         }
         return true
     }

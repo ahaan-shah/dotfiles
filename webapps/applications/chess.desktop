@@ -1,0 +1,8 @@
+[Desktop Entry]
+Name=chess
+Exec=brave --app=https://www.chess.com/home
+StartupWMClass=brave-www.chess.com__home-Default
+Icon=/home/USER/.local/share/icons/webapps/chess.png
+Type=Application
+Categories=Network;
+Keywords=chess;webapp;

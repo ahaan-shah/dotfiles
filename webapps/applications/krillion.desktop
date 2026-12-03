@@ -1,0 +1,8 @@
+[Desktop Entry]
+Name=krillion
+Exec=brave --app=https://krillion.io/
+StartupWMClass=brave-krillion.io__-Default
+Icon=/home/USER/.local/share/icons/webapps/krillion.png
+Type=Application
+Categories=Network;
+Keywords=krillion;webapp;

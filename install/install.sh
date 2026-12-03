@@ -430,7 +430,21 @@ aur_install() {
     for p in "$@"; do
         if pacman -Qq "$p" >/dev/null 2>&1; then skip "$p already installed"; continue; fi
         sudo_refresh
-        if ! run yay -S --needed --noconfirm --answerclean None --answerdiff None \
+        # voxtype-bin 1.2.1 stopped shipping every variant: its PKGBUILD fetches
+        # only the CPU build, baseline, vulkan and whatever /usr/bin/voxtype
+        # points at, then records the set in /usr/lib/voxtype/package-variants.
+        # Moonshine and Parakeet run only on voxtype-onnx-*, which nothing points
+        # /usr/bin/voxtype at (zz-engine.conf picks it), so the 1.1.1 -> 1.2.1
+        # upgrade on 2026-11-16 deleted the binary the daemon ran: 203/EXEC,
+        # start-limit-hit, dictation dead. Asked for here, it lands in the
+        # file's explicit= line, and later upgrades keep it. Same CPU test as
+        # voice-typing.sh's onnx_bin, so the build fetched is the one it picks.
+        local vv=
+        if [ "$p" = voxtype-bin ]; then
+            vv=onnx-avx2
+            [ "$(grep -c -m1 avx512f /proc/cpuinfo 2>/dev/null)" = 1 ] && vv=onnx-avx512
+        fi
+        if ! VOXTYPE_VARIANTS="$vv" run yay -S --needed --noconfirm --answerclean None --answerdiff None \
                  --removemake --cleanafter "$p" </dev/null; then
             warn "AUR package failed: $p (carrying on; it is listed at the end)"
             PKG_FAILED+=("$p")
@@ -1208,6 +1222,10 @@ phase_apps() {
         # Applies to every build, so outside that check. The file says why.
         deploy_file "$SCRIPT_DIR/user-systemd/voxtype.service.d/no-gpu-probe.conf" \
                     "$HOME/.config/systemd/user/voxtype.service.d/no-gpu-probe.conf"
+        # Also every build: a cancelled on-demand load otherwise stays
+        # resident (~700 MB on Parakeet). The file has the measurements.
+        deploy_file "$SCRIPT_DIR/user-systemd/voxtype.service.d/malloc-trim.conf" \
+                    "$HOME/.config/systemd/user/voxtype.service.d/malloc-trim.conf"
     else
         skip "voxtype not installed"
     fi

@@ -87,3 +87,7 @@ export LIBVIRT_DEFAULT_URI=qemu:///system
 # (herdr's agent integration, a systemd unit) it gets the default account, and
 # this needs to become a wrapper script in ~/.local/bin instead.
 alias claude-avi='CLAUDE_CONFIG_DIR=$HOME/.claude-avi claude'
+
+
+# Added by Antigravity CLI installer
+export PATH="/home/USER/.local/bin:$PATH"

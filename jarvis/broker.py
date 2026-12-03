@@ -262,12 +262,70 @@ def show_in_files(a):
     return f"Showing {short(p)}"
 
 
-@tool("read_file", "Read a file so you can answer about it (summaries etc). Free inside ~/EVE (relative "
+# ── reading in parts (2026-11-21) ───────────────────────────────────────
+# Ahaan: "eve keeps telling me this when i ask it to read a slightly long
+# pdf" — "about 200,000 characters, too big for me to read in one go, and I
+# can't page through the saved copy with my tools". Claude Code moves an MCP
+# result over MAX_MCP_OUTPUT_TOKENS (25k by default) into a file and hands
+# the model a path, which only Read could open, and EVE has no Read. Worse,
+# the read was truncated anyway: pdftotext stopped at page 60 and the text
+# at 200k characters, so his 116-page notes (416k characters with -layout)
+# lost their second half without a word. Now the whole file is extracted
+# and served in parts small enough to come back inline, cut at page breaks
+# (pdftotext's form feeds) so every part is whole pages, each page labelled
+# so EVE can say "page 32". PART and chat.py's MAX_MCP_OUTPUT_TOKENS are a
+# pair: 80k characters of -layout text is well under 40k tokens.
+PART = 80_000
+READ_LIMIT = 3_000_000           # characters; a 600-page book is ~2 MB of text
+READ_PAGES = 1000
+
+
+def parts_of(text, pdf):
+    """-> [(text, first_page, last_page)]; pages are None for a non-PDF.
+    Greedy: whole pages (or lines) until the next would pass PART; a single
+    page longer than PART is cut into slices of it."""
+    units = text.split("\f") if pdf else text.splitlines(keepends=True)
+    if pdf and units and not units[-1].strip():
+        units.pop()                              # pdftotext ends with \f
+    out, buf, first = [], [], 1
+    size = 0
+    for i, u in enumerate(units, 1):
+        if pdf:
+            u = f"[page {i}]\n{u.rstrip()}\n\n"
+        if buf and size + len(u) > PART:
+            out.append(("".join(buf), first, i - 1))
+            buf, size, first = [], 0, i
+        while len(u) > PART:
+            out.append((u[:PART], i, i))
+            u = u[PART:]
+            first = i
+        buf.append(u)
+        size += len(u)
+    if buf or not out:
+        out.append(("".join(buf), first, len(units)))
+    return out
+
+
+def read_before(p):
+    """This conversation already read p (mark_read's record): a later part
+    of a file he said yes to needs no second yes."""
+    want = " ".join(short(p).split())[:200]
+    try:
+        return want in (TAINT / "read").read_text().splitlines()
+    except OSError:
+        return False
+
+
+@tool("read_file", "A file's TEXT, with secret-looking values redacted. Prefer Read, which shows PDFs as their "
+      "real pages; use this for a file Read refused for secret-looking values. Free inside ~/EVE (relative "
       "paths are ~/EVE); anywhere else under home Ahaan approves it on the bar. Text and PDFs come back as "
-      "text; images (png, jpg, webp, gif, screenshots, photos) come back as the picture itself. Secret files "
+      "text; images (png, jpg, webp, gif, screenshots, photos) come back as the picture itself. A long file "
+      "comes back in parts (about 25 PDF pages each, every page labelled [page N]); the first line says "
+      "which part of how many, and `part` = 2, 3 … reads the rest without asking Ahaan again. When he asks "
+      "you to read, study or internalize a file, read EVERY part before answering. Secret files "
       "(keys, .env, tokens, vaults, browser and app data) are always refused, and secret-looking values in "
       "text come back as «redacted». Reading anything turns web access off for the rest of this conversation.",
-      {"path": S}, ["path"])
+      {"path": S, "part": I}, ["path"])
 def read_file(a):
     p, why = policy.read_ok(a["path"])
     if not p:
@@ -278,11 +336,15 @@ def read_file(a):
     # Checked BEFORE the card: a key file is refused without asking, so a
     # yes can never be what lets one through.
     if not pic:
-        out, why, n = policy.readable_text(p)
+        out, why, n = policy.readable_text(p, READ_LIMIT, READ_PAGES)
         if out is None:
             raise Refused(why)
-    if not may_read(p, ("Let EVE see this image?" if pic else "Let EVE read this file?") + f"  ({size:,} bytes)",
-                    pic, aid, lambda: peek(p, pic, aid)):
+    part = max(1, int(a.get("part") or 1))
+    # Part 2+ of a file already read this conversation is the same yes; any
+    # other read still goes through the door.
+    if not (part > 1 and not pic and read_before(p)) and \
+            not may_read(p, ("Let EVE see this image?" if pic else "Let EVE read this file?") + f"  ({size:,} bytes)",
+                         pic, aid, lambda: peek(p, pic, aid)):
         raise Refused("Ahaan said no")
     mark_read(short(p))
     if pic:
@@ -290,7 +352,21 @@ def read_file(a):
         if img is None:
             raise Refused(why)
         return Image(*img)
-    return out + (f"\n\n[{n} secret-looking value(s) were redacted]" if n else "")
+    pdf = p.suffix.lower() == ".pdf"
+    parts = parts_of(out, pdf)
+    if part > len(parts):
+        raise Refused(f"there are only {len(parts)} part(s)")
+    text, lo, hi = parts[part - 1]
+    head = ""
+    if len(parts) > 1:
+        where = f"pages {lo}–{hi} of {parts[-1][2]}" if pdf else \
+            f"characters {sum(len(t) for t, _, _ in parts[:part - 1]):,}–{sum(len(t) for t, _, _ in parts[:part]):,} of {len(out):,}"
+        nxt = f"read_file again with part={part + 1} for the next" if part < len(parts) else "this is the last part"
+        head = f"[part {part} of {len(parts)}: {where}; {nxt}]\n\n"
+    cut = len(out) >= READ_LIMIT
+    tail = (f"\n\n[{n} secret-looking value(s) were redacted in this file]" if n else "") + \
+        (f"\n\n[the file was cut at {READ_LIMIT:,} characters; the rest was not read]" if cut and part == len(parts) else "")
+    return head + text + tail
 
 
 @tool("search_text", "Search INSIDE files for words (case-insensitive, plain text, not regex). `folder` "
@@ -796,13 +872,68 @@ def notes(a):
     return "Notes replaced." if out == "saved" else out
 
 
-@tool("agenda", "Today at a glance: date and time, the todo list (with due dates) and reminders. "
-      "show=true also opens the calendar on screen, on today's day view.", {"show": {"type": "boolean"}})
+@tool("agenda", "One day at a glance: the time, that day's tasks (due that day, or written that day "
+      "when undated; today's also lists unfinished tasks carried from earlier days) and the reminders "
+      "that fire that day. date = today (default) | tomorrow | a weekday "
+      "| YYYY-MM-DD. show=true also opens the calendar on screen, on that day's view.",
+      {"date": S, "show": {"type": "boolean"}})
 def agenda(a):
+    # One day, by the calendar day view's rule (CalendarState.taskDay), so
+    # EVE and the calendar never disagree about what is on a day. Ahaan,
+    # 2026-11-15: "only show it for that specific date … you're showing me
+    # the previous stuff also which is from a couple days ago … Just today."
+    # The old version printed the whole todo list and every reminder, so
+    # last week's ticked-off tasks led today's agenda.
+    #   a task with a due date   that day
+    #   one with none            the day it was written (`at`)
+    #   an unfinished one from   also today, marked "carried from <day>"
+    #   an earlier day           (2026-11-16, Ahaan: "incomplete tasks from
+    #                            the previous day should carry forward to my
+    #                            agenda for the current day"); one ticked
+    #                            today stays on today, as in the calendar
+    #                            (CalendarState.carriedOnto). Only onto
+    #                            today: a past day reads as it was.
+    #   a reminder               the day it fires; a task's own reminder is
+    #                            left out, the task already says the time
+    start = day(a.get("date") or "today")
+    s = time.localtime(start)
+    end = time.mktime((s.tm_year, s.tm_mon, s.tm_mday + 1, 0, 0, 0, 0, 0, -1))
+    on = lambda ms: start <= ms / 1000 < end
     if a.get("show"):
-        qs("calendar", "date", time.strftime("%Y-%m-%d"))
-    return (f"Now: {time.strftime('%A %d %B %Y, %H:%M')}\n\nTodo:\n{qs('todo', 'list')}"
-            f"\n\nReminders:\n{qs('reminder', 'list')}")
+        qs("calendar", "date", time.strftime("%Y-%m-%d", s))
+    try:
+        items = json.loads(qs("todo", "items"))
+    except ValueError:
+        raise Refused("could not read the todo list (is the shell running?)")
+    today = day("today")
+    tasks, carried, owned = [], [], {x["rid"] for x in items if x.get("rid")}
+    for x in items:
+        # A shell from before `at` was in items() can't place an undated
+        # task; keep the open ones rather than drop them silently.
+        when = x.get("due") or x.get("at")
+        mark = ("  [urgent]" if x.get("urgent") else "") + ("  [important]" if x.get("important") else "")
+        box = "[x] " if x.get("done") else "[ ] "
+        if (on(when) if when else not x.get("done")):
+            tasks.append(box + x["text"]
+                         + (f"  (at {time.strftime('%H:%M', time.localtime(x['due'] / 1000))})"
+                            if x.get("due") and x.get("timed") else "") + mark)
+        elif (when and start == today and when / 1000 < today
+              and (not x.get("done") or (x.get("doneAt") or 0) / 1000 >= today)):
+            carried.append((when, box + x["text"] + "  (carried from "
+                            + time.strftime("%a %d %b", time.localtime(when / 1000)) + ")" + mark))
+    tasks = [t for _, t in sorted(carried)] + tasks
+    rems = []
+    for line in qs("reminder", "list").splitlines():
+        m = re.match(r"(\d{4}-\d{2}-\d{2} \d{2}:\d{2}):\d{2}\s+\[(\w+)\]\s+(.*?)\s+\((\S+)\)$", line)
+        if not m or m[4] in owned:
+            continue
+        ms = time.mktime(time.strptime(m[1], "%Y-%m-%d %H:%M")) * 1000
+        if on(ms):
+            rems.append(f"{m[1][11:]}  {m[3]}" + ("  [fired]" if m[2] == "fired" else ""))
+    return (f"Now: {time.strftime('%A %d %B %Y, %H:%M')}\n"
+            f"Agenda for: {time.strftime('%A %d %B %Y', s)}\n\n"
+            f"Todo:\n" + ("\n".join(tasks) or "(nothing on this day)")
+            + "\n\nReminders:\n" + ("\n".join(rems) or "(none on this day)"))
 
 
 @tool("calendar", "Open the calendar on screen. date = YYYY-MM-DD opens that day's view (its tasks and "

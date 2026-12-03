@@ -790,7 +790,16 @@ Item {
                                                 if (k === "file")         return rowDelegate.modelData.data.isDir ? "" : ""
                                                 if (k === "calc")         return ""
                                                 if (k === "websearch")    return ""
-                                                if (k === "clipboard")    return ""
+                                                // By what was copied, not one clipboard mark on
+                                                // every row: with a single icon, a list of images,
+                                                // links and prose read as one column of text.
+                                                if (k === "clipboard") {
+                                                    const c = rowDelegate.modelData.data.kind
+                                                    return c === "image" ? "\uDB80\uDEE9"   // md-image
+                                                         : c === "link"  ? "\uDB80\uDF37"   // md-link
+                                                         : c === "file"  ? "\uDB80\uDE14"   // md-file
+                                                         :                 "\uDB82\uDDA8"   // md-text
+                                                }
                                                 return "?"
                                             }
                                             color: Theme.alpha(Theme.text, 0.65)

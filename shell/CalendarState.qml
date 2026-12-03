@@ -137,16 +137,34 @@ Singleton {
     // for … tasks default to for the day I set it on". Until then only a
     // task made in the day view (with `due`) reached a day.
     //   a task with a due date      that day (as before)
-    //   a task with none            the day it was written, `at` — not
-    //                               carried forward: it is a record of the
-    //                               day it was set, and the todo list is
-    //                               where open ones are worked from
+    //   a task with none            the day it was written, `at`
+    //   an unfinished task from an  ALSO today, marked carried (2026-11-16,
+    //   earlier day                 Ahaan: "incomplete tasks from the
+    //                               previous day should carry forward to my
+    //                               agenda for the current day"). It stays
+    //                               on its own day too, as the record of
+    //                               when it was set, and keeps rolling until
+    //                               it is ticked; one ticked today stays on
+    //                               today, struck through, instead of
+    //                               vanishing under the click. This replaces
+    //                               the 2026-11-11 rule that it was not
+    //                               carried forward. EVE's agenda tool
+    //                               (jarvis/broker.py) applies the same rule.
     //   a reminder                  the day it fires, `at`, whether it was
     //                               set in minutes or at a time; "in 90
     //                               minutes" at 11 PM lands tomorrow
     //   a task's own reminder       not listed: the task already is, at
     //                               the same time (TodoState.rid)
     function taskDay(t) { return dayKey(new Date(t.due > 0 ? t.due : t.at)) }
+    // Whether task t, from before day key k, is carried onto k. Only onto
+    // today (clock-driven, so it moves at midnight): a past day's view is a
+    // record, and a future day's has not happened yet. dayKey is
+    // zero-padded YYYY-MM-DD, so < on keys orders days.
+    function carriedOnto(t, k) {
+        const tk = dayKey(clock.date)
+        if (k !== tk || !(taskDay(t) < tk)) return false
+        return !t.done || dayKey(new Date(t.doneAt)) === tk
+    }
     readonly property var ownedRids: {
         const s = {}
         for (const t of TodoState.items) if (t.rid) s[t.rid] = true
@@ -161,6 +179,9 @@ Singleton {
     readonly property var marked: {
         const s = {}
         for (const t of TodoState.items) if (!t.done) s[taskDay(t)] = true
+        // Today carries every open task from before it (carriedOnto).
+        const tk = dayKey(clock.date)
+        for (const t of TodoState.items) if (!t.done && taskDay(t) < tk) s[tk] = true
         for (const r of reminders) if (!r.fired) s[dayKey(new Date(r.at))] = true
         return s
     }
@@ -193,10 +214,15 @@ Singleton {
         return (t - a) / (b - a)
     }
 
-    // The open day's tasks, dated or written that day (taskDay).
+    // The open day's tasks, dated or written that day (taskDay), and on
+    // today the unfinished ones carried from earlier days, flagged
+    // `carried` with `from` (their own day's key) so the row can say so.
     readonly property var dayTasks: {
         const k = dayKey(selDate)
-        return TodoState.items.filter(x => taskDay(x) === k)
+        const own = TodoState.items.filter(x => taskDay(x) === k)
+        const carried = TodoState.items.filter(x => carriedOnto(x, k))
+            .map(x => Object.assign({}, x, { carried: true, from: taskDay(x) }))
+        return carried.concat(own)
     }
     // The open day's own reminders, shaped as rows the day view can draw
     // beside tasks: kind "rem", `id` prefixed so it can never equal a task's
@@ -210,11 +236,17 @@ Singleton {
     }
     // What the day view lists: everything with a time, in time order —
     // timed tasks and reminders together, so the day reads as a schedule —
-    // then the tasks without one, in the order they were written.
+    // then the tasks without one, in the order they were written. Carried
+    // tasks head that second group, oldest day first: their time (if any)
+    // was on another day, so they are not part of today's schedule.
     readonly property var dayAgenda: {
         const rows = dayTasks.map(t => Object.assign({ kind: "task" }, t)).concat(dayReminders)
-        return rows.sort((a, b) => a.timed !== b.timed ? (a.timed ? -1 : 1)
-                                 : a.timed ? a.due - b.due : a.at - b.at)
+        const sched = r => !!r.timed && !r.carried
+        return rows.sort((a, b) => sched(a) !== sched(b) ? (sched(a) ? -1 : 1)
+                                 : sched(a) ? a.due - b.due
+                                 : !!a.carried !== !!b.carried ? (a.carried ? -1 : 1)
+                                 : a.carried && a.from !== b.from ? (a.from < b.from ? -1 : 1)
+                                 : a.at - b.at)
     }
 
     // ── the time box ──────────────────────────────────────────────────────

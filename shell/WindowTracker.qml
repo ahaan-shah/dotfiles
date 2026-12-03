@@ -26,6 +26,9 @@ QtObject {
     property string activeClass: ""
     property string activeAddress: ""
     property var windowList: []         // raw array of {class, address, title}
+    // general:layout as Hyprland reports it ("scrolling", "dwindle", …). The
+    // bar's apps module orders by strip position only in "scrolling".
+    property string layout: ""
 
     function windowsFor(cls, titleHint) {
         if ((!cls || cls === "") && (!titleHint || titleHint === "")) return []
@@ -90,6 +93,33 @@ QtObject {
         stdout: SplitParser {
             splitMarker: ""
             onRead: data => root._activeBuf += data
+        }
+    }
+
+    // Layout poll: 1 s is plenty, SUPER+SHIFT+L is a human keypress, and it
+    // is one tiny hyprctl call (same shape as the two polls above).
+    property string _layoutBuf: ""
+    property var _layoutProcess: Process {
+        id: layoutProc
+        command: ["bash", "-c", "hyprctl getoption general:layout -j"]
+        running: false
+        stdout: SplitParser {
+            splitMarker: ""
+            onRead: data => root._layoutBuf += data
+        }
+    }
+    property var _layoutTimer: Timer {
+        interval: 1000
+        running: true
+        repeat: true
+        triggeredOnStart: true
+        onTriggered: { root._layoutBuf = ""; layoutProc.running = true }
+    }
+    property var _layoutConn: Connections {
+        target: layoutProc
+        function onRunningChanged() {
+            if (layoutProc.running) return
+            try { root.layout = JSON.parse(root._layoutBuf).str ?? "" } catch (e) {}
         }
     }
 

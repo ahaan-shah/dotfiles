@@ -51,3 +51,7 @@ source ~/.cache/wal/colors-tty.sh
 export EDITOR="vim"
 export VISUAL="vim"
 
+
+
+# Added by Antigravity CLI installer
+export PATH="/home/USER/.local/bin:$PATH"

@@ -27,6 +27,9 @@ EXCLUDES=(
     # nwg-displays writes these with THIS panel's resolution/scale hardcoded.
     # hyprland.lua does not source them, so they are inert here — but they are
     # machine-specific values in a public repo, same class as hardware.env.
+    # Since 2026-11-18 the same pattern also keeps scripts/monitors.conf out:
+    # monitors.py's per-monitor store (EDID descriptions, this desk's layout),
+    # named so on purpose so this list needed no new line.
     --exclude 'monitors.conf'
     --exclude 'monitors.lua'
     --exclude 'workspaces.conf'

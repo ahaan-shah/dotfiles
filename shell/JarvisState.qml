@@ -19,8 +19,7 @@ pragma Singleton
 //     │                 │                                   streams into it)   │
 //     └─────────────────┴──────────────── dismiss() ◀──────────────────────────┘
 //
-// Sessions: SUPER+ALT+SPACE carries on the current conversation, SUPER+SPACE
-// starts a new one, and Down in the pill lists EVE's sessions to switch to.
+// Sessions: SUPER+SPACE starts a new conversation, and Down in the pill lists EVE's sessions to switch to.
 // The id is made HERE, so a second message typed while the first of a new
 // conversation is still running goes to the same conversation (chat.py
 // decides per turn whether the id is new or resumed).
@@ -156,14 +155,25 @@ Singleton {
         if (!enabled) return
         voice = !!withVoice
         voxOff = false
+        // What the pill started from, so Esc can put it back: a cancelled
+        // SUPER+SPACE must not leave the reply box under a resting reply
+        // sending into a conversation nobody started.
+        _openSid = sessionId; _openTitle = sessionTitle
         if (fresh || sessionId === "") newSession()
         prompting = true
         listSessions()
         warm()
     }
 
+    property string _openSid: ""
+    property string _openTitle: ""
     function cancel() {
         if (!prompting) return
+        if (_openSid !== "" && sessionId !== _openSid) {
+            sessionId = _openSid; sessionTitle = _openTitle
+            // A reply still on screen needs Claude on ITS session again.
+            if (phase === "result" && !resting && current && current.kind === "reply") warm()
+        }
         if (voice && voxState !== "idle") _vox("cancel")
         voice = false
         prompting = false
@@ -274,7 +284,7 @@ Singleton {
         _result = null
         _interrupted = true
         if (liveProc.running) liveProc.running = false
-        else { _interrupted = false; _show({ kind: "error", msg: "Interrupted" }) }
+        else { _interrupted = false; _show({ kind: "error", msg: "Interrupted", interrupted: true }) }
     }
 
     // The orb, clicked: closes a card, or brings back the one you hid.
@@ -575,19 +585,84 @@ Singleton {
         if (phase === "result" && current) hidden = false
     }
 
+    // The finished replies of this conversation, oldest first, so Left/Right
+    // in the empty reply box can go back to an earlier answer and the prompt
+    // it answered (Ahaan, 2026-11-13: "i can only see the latest one and i
+    // might wanna go back too"). In memory only: a restart, a new
+    // conversation or another picked from the list starts it empty. Capped,
+    // since each holds a whole answer. `viewing` is the one on the card.
+    //
+    // Kept PER SESSION (2026-11-13): SUPER+SPACE swaps in a fresh id at once
+    // and Down in the pill swaps it again to an older chat, so wiping on every
+    // change lost the "1/3" of a conversation that was never left (Ahaan: Down
+    // into the same chat, or Esc on the pill, "removes the prompt history even
+    // though im in the same chat"). Switching now loads that session's list.
+    property var replies: []
+    property int viewing: -1
+    property var _store: ({})
+    onSessionIdChanged: {
+        replies = _store[sessionId] || []
+        viewing = replies.length - 1
+    }
+    // `browsing` is true only while the swap below runs, so Bar.qml's
+    // onCardChanged can tell a step through the replies from a new one: it
+    // cross-fades the card and glides the island to the new size, with the
+    // reply box (another surface) staying where it is and following the
+    // island's bottom edge. (Hiding the box around the swap was tried first
+    // and read as choppy: Ahaan, 2026-11-13.)
+    property bool browsing: false
+    function browse(d) {
+        if (phase !== "result" || !current || current.kind !== "reply" || queue.length) return false
+        const i = Math.max(0, Math.min(replies.length - 1, viewing + d))
+        if (i === viewing || !replies[i]) return false
+        viewing = i
+        browsing = true
+        current = replies[i]
+        browsing = false
+        return true
+    }
+
     function _show(card) {
+        if (card.kind === "reply") {
+            replies = replies.concat([card]).slice(-30)
+            viewing = replies.length - 1
+            const st = Object.assign({}, _store)
+            st[sessionId] = replies
+            // Only the 3 newest conversations: each holds whole answers.
+            const ids = Object.keys(st)
+            if (ids.length > 3) delete st[ids[0]]
+            _store = st
+        }
         current = card
         hidden = islandTaken            // an error too: the orb's mood says it, for its 4 s
         _parked = islandTaken
         phase = "result"
         collapseTimer.stop()
         // An error says what went wrong and goes after 4 s; a reply stays.
-        if (card.kind === "error") { collapseTimer.interval = 4000; collapseTimer.restart() }
+        if (card.kind === "error") { collapseTimer.interval = card.interrupted ? 3000 : 4000; collapseTimer.restart() }
         // A reply comes with a reply box: have Claude ready for it.
         if (card.kind === "reply") warm()
     }
 
-    Timer { id: collapseTimer; onTriggered: root.clear() }
+    // "Interrupted" shows for 3 s (other errors 4), then the conversation's
+    // last reply comes back with its reply box, so it can go on from there
+    // (Ahaan, 2026-11-13: after an interrupt "i cannot continue the session
+    // unless i manually go into it with super space and down arrow"). With no
+    // earlier reply there is nothing to show, so it clears as before.
+    Timer {
+        id: collapseTimer
+        onTriggered: {
+            const last = replies.length ? replies[replies.length - 1] : null
+            if (current && current.interrupted && last && !queue.length && !prompting && !approvals.length) {
+                viewing = replies.length - 1
+                browsing = true            // cross-fade, as stepping through replies does
+                current = last
+                browsing = false
+                hidden = islandTaken; _parked = islandTaken
+                warm()
+            } else root.clear()
+        }
+    }
 
     // ── Claude, kept running ────────────────────────────────────────────
     // `chat.py serve MODEL SESSION` is started when the pill opens and when a
@@ -601,7 +676,7 @@ Singleton {
     // the moment either key opens the pill, up while the reply panel is open
     // — so every reply from the box is fast — and stopped the moment nothing
     // is open: the panel clicked away, or the pill cancelled unsent. The
-    // next SUPER+ALT+SPACE starts it again on the same session. A 2-minute idle
+    // next ask (ipc `ask`) starts it again on the same session. A 2-minute idle
     // timer did this for one commit, and stopped Claude under an open panel.
     //
     // Waiting costs nothing: no request is made until a message is sent.
@@ -668,7 +743,7 @@ Singleton {
             // turns is normal; mid-turn it is a failure to report.
             if (root._interrupted) {
                 root._interrupted = false
-                const card = { kind: "error", msg: "Interrupted" }
+                const card = { kind: "error", msg: "Interrupted", interrupted: true }
                 if (root.phase === "launch") root._pending = card
                 else root._show(card)
             } else if (root.busy && !root._want) {

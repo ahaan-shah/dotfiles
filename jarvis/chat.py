@@ -29,7 +29,10 @@ always:
   - `claude -p --restricted` in ~/EVE (made if missing), ALWAYS, so
     sessions resume from the same directory. --restricted drops every tool
     --tools does not name and ignores the user settings file.
-  - --tools is WebSearch,WebFetch; everything else is broker.py over MCP,
+  - --tools is WebSearch,WebFetch and Read; everything else is broker.py
+    over MCP. Read (2026-11-21) is Claude Code's own, so an approved PDF
+    is seen as its real pages and an image as itself, exactly as in a
+    terminal session; `read_gate` below holds it to broker.py's rules,
     with every rule in broker.py / policy.py: free in ~/EVE, a yes outside
     it (per file, or "Yes, this folder"), secrets refused by name, place and
     content, secret-looking values redacted from anything Claude is given.
@@ -99,7 +102,25 @@ OLD_CWD = HOME / "projects"
 CLAUDE = shutil.which("claude") or str(HOME / ".local/bin/claude")
 STATE = Path(os.environ.get("XDG_STATE_HOME") or HOME / ".local/state") / "hyprahaan/eve"
 INDEX = STATE / "sessions.json"
-KEEP = 7 * 24 * 3600
+UICONF = Path(os.environ.get("XDG_CONFIG_HOME") or HOME / ".config") / "scripts/ui.conf"
+
+
+def keep_seconds():
+    """How long an unused conversation lives: Settings -> AI -> Keep chats for
+    (ui.conf AI_KEEP_DAYS, 1..30 whole days). Read at every prune rather than
+    at import, so a change applies without restarting anything. Missing file,
+    missing key or a value out of range is the 7 days it always was: a bad
+    line must never shorten the life of a transcript, so nothing is clamped
+    downwards (0 or 31 are refused, not turned into 1 or 30)."""
+    days = 7
+    try:
+        for line in UICONF.read_text().splitlines():
+            m = re.fullmatch(r'\s*AI_KEEP_DAYS\s*=\s*"([0-9]{1,2})"\s*', line)
+            if m and 1 <= int(m.group(1)) <= 30:
+                days = int(m.group(1))
+    except OSError:
+        pass
+    return days * 24 * 3600
 
 MODELS = {"sonnet": "claude-sonnet-5-5", "haiku": "claude-haiku-5-5", "opus": "claude-opus-5-5"}
 WEB = "WebSearch,WebFetch"
@@ -112,8 +133,10 @@ TAINTS = STATE / "taint"
 MCP_WAIT = str(35 * 60 * 1000)
 ASK_WAIT = 600        # an unanswered ask is a no after 10 minutes
 # Every tool call passes `gate` first, whatever its name.
+# The timeout covers a Read waiting on its yes card (ASK_WAIT) — the web
+# checks themselves return at once.
 GATE = json.dumps({"hooks": {"PreToolUse": [{"matcher": ".*", "hooks": [
-    {"type": "command", "command": "python3 " + shlex.quote(SELF) + " gate", "timeout": 30}]}]}})
+    {"type": "command", "command": "python3 " + shlex.quote(SELF) + " gate", "timeout": ASK_WAIT + 60}]}]}})
 
 # Appended to Claude Code's own prompt, not a replacement for it: the tools
 # still need their instructions. What changes is the room it is answering in.
@@ -142,12 +165,17 @@ subfolders as you like. Anything outside ~/EVE, {WHO} approves on the bar.
 - Files: find_files searches NAMES only and is free; then open_file opens one in its \
 default app. "Open batman wallpaper" = find_files(name="batman", folder="wallpapers"), \
 then open_file on the best hit. Never guess a path.
-- Reading contents: read_file (one file) or search_text (words inside a folder's files). \
-Ask for contents only when the request needs them (e.g. "summarize X"). Images (screenshots, \
-photos) are read the same way and you see the picture. So "screenshot X and tell me what \
-is on it" = screenshot, then read_file on the file it names; never tell {WHO} to go look \
-himself. Secret files are always refused and secret-looking values arrive as «redacted»: \
-never try another way, never guess what was redacted.
+- Reading contents: Read, the same tool as in Claude Code, with the absolute path (~/EVE \
+is {HOME}/EVE). A PDF comes as its real pages, figures and equations included (`pages`, \
+at most 20 per call; needed past 10 pages), an image as the picture, text with line \
+numbers (offset/limit for long files). When {WHO} asks you to read, study or internalize a \
+file, read ALL of it, range after range, before you answer. Outside ~/EVE he approves each \
+file on the bar once per conversation; later reads of that file don't ask again. search_text \
+finds words inside a folder's files. Ask for contents only when the request needs them \
+(e.g. "summarize X"). "Screenshot X and tell me what is on it" = screenshot, then Read the \
+file it names; never tell {WHO} to go look himself. Secret files are always refused. A file \
+holding secret-looking values is refused by Read: use read_file for it, where they arrive \
+as «redacted»; never try another way, never guess what was redacted.
 - The web and local files don't mix. Once anything local has been read in a conversation \
 (a file, a search, most command output), web search and fetching are off for the rest of \
 it, and links you write are not clickable. So do any web part FIRST. If a sealed \
@@ -159,7 +187,7 @@ Wiki) works even when sealed.
 - Writing outside ~/EVE: only when {WHO} explicitly asks to write/edit/create that file \
 in this message, with write_file (the whole new content); he sees the diff and approves \
 it. Never move, rename or delete anything: there is no tool for it.
-- The bar: todo, reminder, agenda (today's date/time, tasks, reminders), calendar (a \
+- The bar: todo, reminder, agenda (one day's tasks and reminders, today unless he names a day; today's includes unfinished tasks carried from earlier days, marked "carried from": say they are carried over; show only what it returns), calendar (a \
 YYYY-MM-DD date opens that day's view: "today's agenda in the calendar" is today's date), \
 music, volume, brightness, bluetooth. To play something: WebSearch for its open.spotify.com link, \
 then play_spotify. To play it AFTER the current song ("play X next", "queue X"): the same \
@@ -251,9 +279,10 @@ def save(d):
 
 def prune(d):
     now = time.time()
+    keep_for = keep_seconds()
     keep = []
     for s in d["sessions"]:
-        if now - s.get("updated", 0) < KEEP:
+        if now - s.get("updated", 0) < keep_for:
             keep.append(s)
             continue
         sid = s.get("id", "")
@@ -293,7 +322,7 @@ def claude_cmd(model, sid, stream_in=False, env=None):
            "--restricted", "--strict-mcp-config", "--mcp-config", json.dumps(mcp),
            # No built-in file or shell tool exists: the web, and the broker.
            # mcp__eve allows the whole server; its own tiers ask.
-           "--tools", WEB, "--allowedTools", WEB + ",mcp__eve",
+           "--tools", WEB + ",Read", "--allowedTools", WEB + ",Read,mcp__eve",
            "--permission-mode", "dontAsk",
            "--settings", GATE,
            "--append-system-prompt", PROMPT,
@@ -320,10 +349,19 @@ def spawn(model, sid, stream_in=False):
     taint.mkdir(parents=True, exist_ok=True)
     env["EVE_ASK_DIR"] = str(asks)
     env["EVE_TAINT"] = str(taint)
+    # read_gate runs under Claude, whose environment never carries the ask
+    # directory; it finds this run's here instead. The taint dir is hidden
+    # state, which no tool of Claude's may read.
+    (taint / "askdir").write_text(str(asks))
     migrate(sid)
     cmd = claude_cmd(model, sid, stream_in, env)
     env.pop("EVE_ASK_DIR")
     env["MCP_TOOL_TIMEOUT"] = MCP_WAIT
+    # Pinned rather than left at Claude Code's default (25k): broker's
+    # read_file serves long files in PART-sized pieces that must come back
+    # inline — a result over this is moved to a file EVE has no tool to open
+    # (2026-11-21, a 116-page PDF). 40k leaves room over an 80k-char part.
+    env["MAX_MCP_OUTPUT_TOKENS"] = "40000"
     stop = threading.Event()
     threading.Thread(target=watch_asks, args=(asks, stop), daemon=True).start()
     CWD.mkdir(parents=True, exist_ok=True)
@@ -746,6 +784,60 @@ def web_gate(q):
                    "nothing from the files>` and Ahaan gets a button for a fresh conversation.")
 
 
+# ── Read, gated (2026-11-21) ────────────────────────────────────────────
+# Ahaan: "if i say yes to a file, it should be like i have that file in the
+# directory i have ran claude code in, and claude can see it and all". The
+# broker's read_file could only hand back text: a PDF lost its figures and
+# equations, and anything long overflowed the MCP result size. Claude Code's
+# own Read pages a PDF as real pages, shows images, and windows long text,
+# so it is allowed — for exactly the files broker.read_file would allow, by
+# the same functions: policy.read_ok (secret names and places, hidden state,
+# outside home), the content rules (a private key refuses), and may_read's
+# card (free in ~/EVE or a "Yes, this folder"). A file already read this
+# conversation needs no second yes, so paging a PDF asks once. The one rule
+# Read cannot keep is redaction (a hook cannot edit what Read returns), so a
+# file with any secret-looking value is refused here and read_file, which
+# redacts, is named instead. updatedInput pins Read to the resolved path
+# that was checked, not the spelling Claude gave.
+def read_gate(inp, taint):
+    def no(why):
+        audit_web("Read", inp, False)
+        return decide(False, why)
+    try:
+        os.environ["EVE_ASK_DIR"] = (taint / "askdir").read_text().strip()
+    except OSError:
+        return no("EVE could not reach the bar to ask, so nothing was read.")
+    os.environ.setdefault("EVE_SESSION", taint.name)
+    sys.path.insert(0, str(Path(SELF).parent))
+    import broker
+    import policy
+    p, why = policy.read_ok(str(inp.get("file_path") or ""))
+    if not p:
+        return no(f"Refused: {why}.")
+    pic = policy.is_image(p)
+    if not pic:
+        t, why, n = policy.readable_text(p, broker.READ_LIMIT, broker.READ_PAGES)
+        if t is None:
+            return no(f"Refused: {why}.")
+        if n:
+            return no(f"{broker.short(p)} holds {n} secret-looking value(s). Read it with "
+                      "mcp__eve__read_file instead, which redacts them.")
+    aid = f"b{time.time_ns()}"
+    size = p.stat().st_size
+    if not broker.read_before(p) and not broker.may_read(
+            p, ("Let EVE see this image?" if pic else "Let EVE read this file?") + f"  ({size:,} bytes)",
+            pic, aid, lambda: broker.peek(p, pic, aid)):
+        return no(f"{WHO} said no.")
+    try:
+        broker.mark_read(broker.short(p))
+    except broker.Refused as e:
+        return no(str(e))
+    audit_web("Read", inp, True)
+    print(json.dumps({"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "allow",
+          "permissionDecisionReason": "approved file", "updatedInput": {**inp, "file_path": str(p)}}}))
+    return 0
+
+
 def audit_web(name, inp, ok):
     try:
         STATE.mkdir(parents=True, exist_ok=True)
@@ -769,6 +861,8 @@ def gate():
 
     if name.startswith("mcp__eve__"):
         return decide(True, "EVE's own tool; broker.py applies the rules.")
+    if name == "Read":
+        return read_gate(q.get("tool_input") or {}, taint)
     if name not in GATE_OK:
         return decide(False, f"{name} is not available to EVE.")
     r = web_gate(q)

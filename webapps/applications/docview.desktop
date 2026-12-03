@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=docview
+GenericName=Document Viewer
+Comment=Minimal, low-memory PDF and web page viewer
+Exec=/home/USER/.local/bin/docview %f
+Icon=docview
+Terminal=false
+Categories=Office;Viewer;Graphics;
+MimeType=application/pdf;application/x-pdf;text/html;application/xhtml+xml;
+Keywords=pdf;html;document;viewer;reader;
+StartupWMClass=dev.docview.app

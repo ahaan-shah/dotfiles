@@ -73,7 +73,7 @@ t "steam/discord/signal/obs present" 'command -v steam discord signal-desktop ob
 t "jasp flatpak"                    'flatpak list --app --columns=application | grep -q JASP'
 t "kaggle/herdr/tinytex"            'command -v kaggle herdr pdflatex'
 fi
-t "controls remain whatever was left out" 'for c in mpv imv papers wiremix bluetui impala nwg-displays playerctl; do command -v $c || exit 1; done'
+t "controls remain whatever was left out" 'for c in mpv imv papers wiremix bluetui impala playerctl; do command -v $c || exit 1; done'
 t "EVE: chat.py runs"               'cd ~/.config/jarvis && python3 -c "import chat" '
 t "EVE: claude CLI"                 'claude --version'
 t "EVE: broker lists its tools"     'cd ~/.config/jarvis && printf %s "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/list\"}" | timeout 8 python3 broker.py 2>/dev/null | grep -q search_text'

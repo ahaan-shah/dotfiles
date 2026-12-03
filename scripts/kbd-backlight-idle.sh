@@ -9,7 +9,7 @@
 # can also see. So the LED name was inlined as `asus::kbd_backlight` in three
 # places — the only part of the session that would not survive being moved to
 # another laptop. Every other consumer of an LED in this repo
-# (kbdbacklight_toggle.sh, micmute-led.sh) reads its name out of the profile
+# (kbdbacklight_toggle.sh) reads its name out of the profile
 # install.sh generates and exits quietly when there is nothing to light up.
 # Routing hypridle through here does the same, so hypridle.conf itself no
 # longer names any hardware.
