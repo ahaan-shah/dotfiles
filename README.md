@@ -64,7 +64,7 @@ The clock at the top of the screen is not just a clock. I know. It got ambitious
 - **Reminders**, `SUPER+SHIFT+R`. You tell it when, it drops down and swings a tiny bell at you
 - **Music**, `SUPER+SHIFT+M`
 - **Notifications**, `SUPER+SHIFT+N`. They drop out of the island instead of ambushing you from a corner
-- **The Bhagavad Gita**, `SUPER+SHIFT+G`. A full reader, with synonyms and purports. Look, everybody needs something to read at 3 AM. Great power, great responsibility, all that
+- **The Bhagavad Gita**, `SUPER+SHIFT+G`. A full reader, with synonyms and purports.
 
 ### The panels
 
