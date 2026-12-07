@@ -479,6 +479,8 @@ hl.on("hyprland.start", function()
     -- 395 MB of PSS became 200. The dock came up first of the three and still
     -- does — it owns the wallpaper, which everything else draws on top of.
     hl.exec_cmd("~/.config/shell/shell-launch.sh")
+    -- screen sharing over Tailscale only (wayvnc on the 100.x address, :5900)
+    hl.exec_cmd("~/.config/scripts/wayvnc-tailscale.sh")
 
     -- hl.exec_cmd("localsearch daemon -s")
 end)
@@ -1326,7 +1328,9 @@ hl.window_rule({
 -- not exactly on it — the bar's zone and the gaps don't scale with the screen.
 hl.window_rule({
     name   = "opentern-float",
-    match  = { class = "^(opentern)$" },
+    -- The dev build too (app id "opentern-dev", ~/.local/bin/opentern-dev;
+    -- Ahaan, 2026-12-07: "add dev to the super d rule too").
+    match  = { class = "^(opentern|opentern-dev)$" },
     size   = {"(monitor_w*0.99306)", "(monitor_h*0.93951)"},
     move   = {"(monitor_w*0.003472)", "(monitor_h*0.054321)"},
 })

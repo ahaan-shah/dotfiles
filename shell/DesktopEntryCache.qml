@@ -47,6 +47,26 @@ QtObject {
         return v ? v : null
     }
 
+    // True when two window classes are each claimed EXACTLY by a .desktop file
+    // and the files differ — i.e. they are two apps, however alike the names.
+    // The dock's class matching is substring-fuzzy on purpose (the `codium`
+    // pin has to collect VSCodium's windows, class "vscodium"), and that same
+    // fuzz folded Opentern Dev (app id "opentern-dev") into the Opentern pin
+    // and its preview, though each ships its own entry with its own
+    // StartupWMClass (Ahaan, 2026-12-07: "Opentern and Opentern dev use the
+    // same dock entry"). Every key one file claims maps to the SAME entry
+    // object, so identity tells the cases apart: codium and vscodium are both
+    // codium.desktop's; opentern and opentern-dev are two files. Exact keys
+    // only — _lookup()'s own substring step would find the wrong file and
+    // defeat the point. Either side unclaimed means "can't tell": false, so
+    // the fuzzy match it guards behaves exactly as before.
+    function distinctApps(clsA, clsB) {
+        if (!clsA || !clsB) return false
+        const a = root._entryByWmClass[clsA.toLowerCase()]
+        const b = root._entryByWmClass[clsB.toLowerCase()]
+        return !!a && !!b && a !== b
+    }
+
     // The lookup policy, shared by both index pairs so they can never disagree
     // about which .desktop file a class belongs to.
     function _lookup(byWm, byName, wmClass) {

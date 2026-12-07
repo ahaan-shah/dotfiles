@@ -37,6 +37,11 @@ QtObject {
         return root.windowList.filter(w => {
             // 1. Exact class match
             if (lc && w.class === lc) return true
+            // Everything below is fuzzy. It stops where the window's class and
+            // the pattern belong to two different .desktop files — otherwise
+            // "opentern-dev" passes rule 2 for the "opentern" pin and the
+            // other way round under rule 3. See DesktopEntryCache.distinctApps.
+            if (lc && DesktopEntryCache.distinctApps(lc, w.class)) return false
             // 2. Class contains the pattern (handles chromium webapp classes)
             if (lc && lc !== "" && w.class.includes(lc)) return true
             // 3. Pattern contains the class

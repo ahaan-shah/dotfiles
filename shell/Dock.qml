@@ -284,7 +284,11 @@ Item {
             if (byKey[w.class]) return
             let covered = false
             coveredClasses.forEach(c => {
-                if (w.class.includes(c) || c.includes(w.class)) covered = true
+                // Same fuzz and the same limit as WindowTracker.windowsFor():
+                // a window whose class another .desktop file claims gets its
+                // own slot (Opentern Dev beside a pinned Opentern).
+                if ((w.class.includes(c) || c.includes(w.class))
+                        && !DesktopEntryCache.distinctApps(c, w.class)) covered = true
             })
             if (covered) return
             // The APP's name, not the window's title. A title is whatever the

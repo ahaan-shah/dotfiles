@@ -2,6 +2,8 @@ pragma ComponentBehavior: Bound
 
 import QtQuick
 import QtQuick.Effects
+import QtQuick.Shapes
+import "FingerprintGlyph.js" as Glyph
 // QtQuick.Effects is back with the masked fill — see the header. It ships in
 // qt6-declarative, which Quickshell already requires, so it is no new
 // dependency. No QtQuick.Layouts, though. The box is anchored items rather than a ColumnLayout —
@@ -85,6 +87,31 @@ import Quickshell.Io
 // fills a shape that looks right; the arcs filled a shape that did not. So the
 // glyph and the gradient are back exactly as they were, and only the size
 // changed.
+//
+// ── 2026-12-06: the fill runs ALONG the grooves ─────────────────────────
+// Ahaan sent a screen recording of a fingerprint whose grooves fill one after
+// another, the colour flowing along each from end to end, core outward: "Make
+// mine like that. Rest leave it as it is."
+//
+// That is the old arc attempt's motion on the glyph that was right, and the
+// lesson above is why it is done this way round: the print is NOT redrawn.
+// 󰈷 is five closed contours, each the outline of one 41-unit stroke with round
+// caps — one contour per groove. FingerprintGlyph.js holds those contours
+// exactly as the font has them, plus each groove's centreline, recovered by
+// skeletonising the contour (shell/assets/fingerprint-glyph.py). The visible
+// shape is the font's outline, faint and green as before; only the MASK
+// changed, from a vertical ramp to the centrelines stroked fat and trimmed to
+// the fill. The order is the recording's: the hook, the S, the inner arc, then
+// the two open arcs left to right.
+//
+// The edge is hard now, as in the recording — no maskSpreadAtMin band. The
+// soft edge belonged to a fill rising up the box, and a tip travelling along
+// a groove reads as a smear with one.
+//
+// Drawn as a Shape rather than a Text glyph because the mask has to land on
+// the ink to within a fraction of a pixel, and where Text puts the ink depends
+// on the font's advance and on which family Theme.font resolves to. From one
+// set of coordinates both layers line up by construction.
 Rectangle {
     id: fp
 
@@ -357,43 +384,22 @@ Rectangle {
         // progress was real, it just did not end well.
         property bool failed: false
 
-        // 92 in a 250x150 box. The size is the only thing about this graphic
-        // that changed in the revert — see the header for why the rest of it
-        // came back exactly as it was.
+        // 92 in a 250x150 box, the glyph drawn at 88px a 1000-unit em — the
+        // size the font glyph was drawn at before it became a Shape.
         implicitWidth: 92
         implicitHeight: 92
         readonly property int glyphSize: 88
+        readonly property real unit: art.glyphSize / 1000
 
-        // ── centring the INK, which is not the same as centring the glyph ──
-        // Ahaan: "make sure the fingerprint design is centered". The art Item
-        // was already dead centre in the box and the print still sat visibly
-        // right of it, because Text's AlignHCenter centres the glyph's ADVANCE
-        // BOX and 󰈷's ink is not centred inside its own advance.
-        //
-        // Measured rather than nudged by eye, and measured TWICE because the
-        // first pass over-corrected. Method: draw a magenta outline around the
-        // art Item, screenshot the fully-green print, and read both boxes off
-        // the pixels — the art Item from the outline, the ink by matching
-        // Theme.good with a small fuzz. On a 2x display, in the art's own
-        // 184x184 physical box whose centre is (92, 92):
-        //
-        //   no padding    ink centre (105, 91)   13 px right, 1 up
-        //   0.205 / 0.045 ink centre  (87, 87)    5 px left,  5 up   <- too far
-        //   0.148 / 0     ink centre  (92, 91)    centred            <- this
-        //
-        // So the glyph is off in X by about 6.5 logical px at this size and is
-        // already centred in Y; the vertical correction in the first pass was
-        // measuring its own error. The X figure is a bearing and scales with
-        // the font, so it is a fraction of glyphSize rather than a pixel count
-        // — change glyphSize and it still holds.
-        //
-        // Applied as PADDING and not as an offset or a transform, and that is
-        // load-bearing: rightPadding shrinks the box the text centres itself
-        // in, so the glyph moves by half of it, while the ITEM keeps the art's
-        // exact size. greenGlyph has to stay exactly the art's size or the mask
-        // below stops lining up with it 1:1 and MultiEffect stretches the
-        // texture. An anchors margin or a Translate would each break that.
-        readonly property real inkPadX: art.glyphSize * 0.148   // shifts left by half
+        // ── centring the INK ──────────────────────────────────────────────
+        // Ahaan: "make sure the fingerprint design is centered". When this was
+        // a Text glyph that took a measured rightPadding (0.148 of glyphSize),
+        // because Text centres the glyph's advance box and 󰈷's ink is not
+        // centred in its own advance. The geometry is now the ink box itself
+        // (FingerprintGlyph.js starts it at 0,0), so centring it is arithmetic
+        // and there is no bearing left to correct for.
+        readonly property real inkX: (art.width  - Glyph.inkW * art.unit) / 2
+        readonly property real inkY: (art.height - Glyph.inkH * art.unit) / 2
 
         readonly property real progress: art.complete ? 1
             : (art.stages > 0 ? Math.min(1, art.stage / art.stages) : 0)
@@ -405,55 +411,112 @@ Rectangle {
         property real fill: art.progress
         Behavior on fill { NumberAnimation { duration: 420; easing.type: Easing.OutCubic } }
 
+        // ── where the fill has got to, groove by groove ────────────────────
+        // One run along all five grooves end to end, core outward, so the
+        // colour moves at one speed the whole way: `fill` of the total length
+        // is lit, and each groove takes its share of that in turn. Returns how
+        // much of groove k is lit, 0..1, which is what its trim.end wants.
+        readonly property var _lens: Glyph.ridges.map(r => r.len)
+        readonly property real _total: art._lens.reduce((a, b) => a + b, 0)
+        function lit(k) {
+            let before = 0
+            for (let i = 0; i < k; i++) before += art._lens[i]
+            return Math.max(0, Math.min(1, (art.fill * art._total - before) / art._lens[k]))
+        }
+
         // The unlit fingerprint underneath. Faint, so the filled part carries
         // the contrast and the shape is still legible before the first press.
-        Text {
-            anchors.fill: parent
-            horizontalAlignment: Text.AlignHCenter
-            verticalAlignment: Text.AlignVCenter
-            text: "󰈷"
-            rightPadding: art.inkPadX
-            font.family: Theme.font
-            font.pixelSize: art.glyphSize
-            color: Theme.alpha(Theme.text, 0.18)
+        Shape {
+            x: art.inkX; y: art.inkY
+            preferredRendererType: Shape.CurveRenderer
+            transform: Scale { xScale: art.unit; yScale: art.unit }
             opacity: art.complete ? 0 : 1
             Behavior on opacity { NumberAnimation { duration: 240 } }
+            ShapePath {
+                strokeColor: "transparent"
+                fillColor: Theme.alpha(Theme.text, 0.18)
+                PathSvg { path: Glyph.outline }
+            }
         }
 
         // The green copy. Never drawn directly — `layer.enabled` renders it to
         // a texture for MultiEffect to sample, and `visible: false` keeps the
-        // unmasked version off the screen.
-        Text {
+        // unmasked version off the screen. The same outline as the faint one,
+        // so the colour lands exactly on it.
+        Item {
             id: greenGlyph
             anchors.fill: parent
-            horizontalAlignment: Text.AlignHCenter
-            verticalAlignment: Text.AlignVCenter
-            text: "󰈷"
-            rightPadding: art.inkPadX
-            font.family: Theme.font
-            font.pixelSize: art.glyphSize
-            color: art.failed ? Theme.danger : Theme.good
-            Behavior on color { ColorAnimation { duration: 220 } }
             visible: false
             layer.enabled: true
+            property color ink: art.failed ? Theme.danger : Theme.good
+            Behavior on ink { ColorAnimation { duration: 220 } }
+            Shape {
+                x: art.inkX; y: art.inkY
+                preferredRendererType: Shape.CurveRenderer
+                transform: Scale { xScale: art.unit; yScale: art.unit }
+                ShapePath {
+                    strokeColor: "transparent"
+                    fillColor: greenGlyph.ink
+                    PathSvg { path: Glyph.outline }
+                }
+            }
         }
 
-        // The ramp the threshold slides along: transparent at the top, opaque
-        // at the bottom, so a falling threshold reveals upward. Taller than the
-        // art and centred on it, which keeps the glyph inside the ramp's middle
-        // band — at exactly the art's height the extreme rows sit at alpha 0
-        // and 1, where a clamped threshold can neither fully hide nor fully
-        // show them.
-        Rectangle {
+        // The mask: each groove's centreline, stroked fat and trimmed to how
+        // far the fill has got along it. Fat on purpose — 70 units against a
+        // 41-unit ridge, so it covers the ridge with room to spare and the
+        // glyph's own edges are what the eye sees, while the narrowest gap to
+        // a NEIGHBOURING groove (91 units centre to centre, measured off the
+        // geometry) is still more than half of 70 plus half of 41, so a lit
+        // groove never bleeds onto the next one. The trimmed end's round cap
+        // is the moving tip.
+        //
+        // A groove at 0 is hidden outright rather than trimmed to nothing: a
+        // zero-length stroke with a round cap still draws a dot.
+        Item {
             id: fillMask
-            width: art.width
-            height: art.height * 1.5
-            anchors.centerIn: parent
+            anchors.fill: parent
             visible: false
             layer.enabled: true
-            gradient: Gradient {
-                GradientStop { position: 0.0; color: "#00ffffff" }
-                GradientStop { position: 1.0; color: "#ffffffff" }
+            Shape {
+                x: art.inkX; y: art.inkY
+                preferredRendererType: Shape.CurveRenderer
+                transform: Scale { xScale: art.unit; yScale: art.unit }
+                ShapePath {
+                    fillColor: "transparent"; strokeWidth: 70
+                    capStyle: ShapePath.RoundCap; joinStyle: ShapePath.RoundJoin
+                    strokeColor: art.lit(0) > 0 ? "white" : "transparent"
+                    trim.end: art.lit(0)
+                    PathSvg { path: Glyph.ridges[0].path }
+                }
+                ShapePath {
+                    fillColor: "transparent"; strokeWidth: 70
+                    capStyle: ShapePath.RoundCap; joinStyle: ShapePath.RoundJoin
+                    strokeColor: art.lit(1) > 0 ? "white" : "transparent"
+                    trim.end: art.lit(1)
+                    PathSvg { path: Glyph.ridges[1].path }
+                }
+                ShapePath {
+                    fillColor: "transparent"; strokeWidth: 70
+                    capStyle: ShapePath.RoundCap; joinStyle: ShapePath.RoundJoin
+                    strokeColor: art.lit(2) > 0 ? "white" : "transparent"
+                    trim.end: art.lit(2)
+                    PathSvg { path: Glyph.ridges[2].path }
+                }
+                ShapePath {
+                    fillColor: "transparent"; strokeWidth: 70
+                    capStyle: ShapePath.RoundCap; joinStyle: ShapePath.RoundJoin
+                    strokeColor: art.lit(3) > 0 ? "white" : "transparent"
+                    trim.end: art.lit(3)
+                    PathSvg { path: Glyph.ridges[3].path }
+                }
+                ShapePath {
+                    fillColor: "transparent"; strokeWidth: 70
+                    capStyle: ShapePath.RoundCap; joinStyle: ShapePath.RoundJoin
+                    strokeColor: art.lit(4) > 0 ? "white" : "transparent"
+                    trim.end: art.lit(4)
+                    PathSvg { path: Glyph.ridges[4].path }
+                }
             }
         }
 
@@ -462,14 +525,6 @@ Rectangle {
             source: greenGlyph
             maskEnabled: true
             maskSource: fillMask
-            // Threshold falls as the fill rises. maskSpreadAtMin widens the
-            // band either side of it, and that band IS the soft edge.
-            maskThresholdMin: 1.0 - art.fill
-            // 0.35, not 0.6. Wider than this and the whole lower half sits at
-            // partial opacity rather than filling solid behind a soft edge —
-            // it looked like a glow, and an individual press stopped being
-            // visible in it. This is the band, not the fill.
-            maskSpreadAtMin: 0.35
             opacity: art.complete ? 0 : 1
             Behavior on opacity { NumberAnimation { duration: 240 } }
         }
