@@ -397,12 +397,19 @@ hl.config({
 hl.env("XDG_DATA_DIRS", "/var/lib/flatpak/exports/share:" .. os.getenv("HOME") .. "/.local/share/flatpak/exports/share:/usr/local/share:/usr/share")
 hl.env("TERMINAL", ui.DEFAULT_TERMINAL or "kitty")
 hl.env("EDITOR", ui.DEFAULT_EDITOR or "vim")
--- BROWSER was never set here. It is now, so that a terminal program asking the
--- environment which browser to open agrees with the one picked in
--- Settings -> Defaults -> Browser (and with the mime database, which ui-prefs.sh
--- points at the same choice). Setting this makes `xdg-settings set` refuse, so
--- ui-prefs.sh uses xdg-mime: that silently kept links on Zen until 2026-11-07.
-hl.env("BROWSER", ui.DEFAULT_BROWSER or "zen-browser")
+-- BROWSER is deliberately NOT set (it was from 2026-11-07 to 2026-12-07).
+-- With $BROWSER set, xdg-settings stops reading the mime database and instead
+-- returns the first visible .desktop whose Exec runs that binary, searching
+-- ~/.local/share/applications first. With BROWSER=chromium that is a webapp
+-- (chatgpt.desktop, Exec=chromium --app=...), so `xdg-settings get
+-- default-web-browser` said chatgpt.desktop and `check ... chromium.desktop`
+-- said "no" — which is the check Chromium runs to decide whether it is the
+-- default. Unset, both fall through to x-scheme-handler/http, which
+-- Settings -> Defaults -> Browser (ui-prefs.sh apply_browser) already sets via
+-- xdg-mime, so the menu remains the one source of truth. Terminal programs that
+-- honour $BROWSER fall back to xdg-open / xdg-settings and land on the
+-- same browser. Measured: `env -u BROWSER xdg-settings get default-web-browser`
+-- → chromium.desktop, `check default-web-browser chromium.desktop` → yes.
 
 -- toolkit-specific scale
 -- GDK_SCALE only accepts an INTEGER. Setting it to 2 on a 1x display makes

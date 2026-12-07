@@ -79,6 +79,13 @@
       "separator": false
     },
     {
+      "name": "Filefinder",
+      "icon": "filefinder",
+      "command": "filefinder --gui",
+      "windowClass": "filefinder",
+      "separator": false
+    },
+    {
       "name": "Opentern",
       "icon": "opentern",
       "command": "/home/USER/.local/bin/opentern",
@@ -86,10 +93,17 @@
       "separator": false
     },
     {
-      "name": "Filefinder",
-      "icon": "filefinder",
-      "command": "filefinder --gui",
-      "windowClass": "filefinder",
+      "name": "Opentern Dev",
+      "icon": "opentern-dev",
+      "command": "/home/USER/.local/bin/opentern-dev",
+      "windowClass": "opentern-dev",
+      "separator": false
+    },
+    {
+      "name": "Herdr",
+      "icon": "herdr-app",
+      "command": "/home/USER/.local/bin/herdr-app",
+      "windowClass": "herdr-app",
       "separator": false
     }
   ]

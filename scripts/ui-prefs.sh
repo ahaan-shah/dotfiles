@@ -296,7 +296,7 @@ list_browsers() {
 # exist — but the value is the .desktop file name, not the Exec command.
 #
 # That difference is the whole of what DEFAULT_PDF is. A browser's value is a
-# command because things RUN it: hyprland.lua's $BROWSER, finder's web search.
+# command because things RUN it: finder's web search, webapp-install.sh.
 # Nothing anywhere runs a PDF command — FileSearch's Enter is `xdg-open` and
 # every other app asks the mime database too — so the setting is an
 # association, and an association is keyed by .desktop file. Resolving that to
@@ -568,7 +568,7 @@ apply_editor() {
 #
 # Not `xdg-settings set default-web-browser`, which is what this used to be. It
 # refuses outright while $BROWSER is set ("$BROWSER is set and can't be changed
-# with xdg-settings", exit 4), hyprland.lua sets $BROWSER for the whole session,
+# with xdg-settings", exit 4), hyprland.lua set $BROWSER for the whole session until 2026-12-07,
 # and the error went to /dev/null: picking Chromium on 2026-11-07 left http and
 # https on zen.desktop with the notification saying it worked. It would not be
 # enough anyway. Run with $BROWSER unset it moved only http and https (measured
