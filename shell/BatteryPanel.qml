@@ -123,6 +123,109 @@ PkPanel {
             sub: p.bar.batSizeWh > 0 ? p.bar.batSizeWh.toFixed(0) + " of " + (p.bar.batSizeWh / p.bar.batHealthPct * 100).toFixed(0) + " Wh" : ""
         }
     }
+    // Not PkRows: those are buttons (pointer, highlight) and
+    // there is nothing to do with one of these.
+    component OutRow: RowLayout {
+        property string glyph
+        property string label
+        property string trail
+        Layout.fillWidth: true
+        Layout.leftMargin: 17; Layout.rightMargin: 17
+        Layout.preferredHeight: 38
+        spacing: 12
+        PkText { text: parent.glyph; font.pixelSize: 15; color: Pk.dim
+                 Layout.preferredWidth: 18; horizontalAlignment: Text.AlignHCenter }
+        PkText { Layout.fillWidth: true; text: parent.label; color: Theme.alpha(Pk.text, 0.75); elide: Text.ElideRight }
+        PkText { text: parent.trail; color: Pk.dim; font.pixelSize: Pk.fsSmall }
+    }
+
+    // ---- what this laptop is charging ------------------------------------
+    // A phone on a cable, say. Two sources, because neither sees everything:
+    //
+    //  1. USB-C ports, from the kernel's typec class. A port with a partner
+    //     whose power_role reads "[source]" is one the laptop is feeding.
+    //     Measured 2026-12-11 with a phone on the left port: port1-partner
+    //     appeared, port1 went "[source]", power_operation_mode "default".
+    //     A charge-only phone enumerates NOTHING on USB (lsusb empty) and
+    //     does no PD (supports_usb_power_delivery: no), so the port is all
+    //     there is to name: no model, no percentage. And there is no reading
+    //     of the current actually flowing: ucsi-source-psy-* describe the
+    //     laptop's own input, and read 0 here. So "powering", not "charging".
+    //  2. UPower's other devices that report a charge of their own and are
+    //     charging. That is what an iPhone (upower's idevice backend) or a
+    //     wired controller looks like, and it does carry a model and a %.
+    //     Bluetooth ones are dropped: those charge from their own cable.
+    //
+    // USB-A has no equivalent of (1): a port's power draw is not exposed, so
+    // a phone charging off USB-A shows only if UPower knows it (2).
+    property var usbOut: []              // [{ port: "1", mode: "default" }, …]
+    Process {
+        id: usbOutRead
+        command: ["sh", "-c",
+            "for p in /sys/class/typec/port[0-9]*; do n=${p##*/}; "
+            + "case $n in *-*) continue;; esac; "
+            + "[ -d \"$p/$n-partner\" ] || continue; "
+            + "case $(cat \"$p/power_role\" 2>/dev/null) in *'[source]'*) ;; *) continue;; esac; "
+            + "echo \"${n#port}|$(cat \"$p/power_operation_mode\" 2>/dev/null)\"; done"]
+        stdout: StdioCollector { onStreamFinished: {
+            p.usbOut = (this.text || "").trim().split("\n").filter(l => l !== "").map(l => {
+                const f = l.split("|")
+                return { port: f[0], mode: f[1] || "" }
+            })
+        } }
+    }
+    // Ports are numbered from 0 in sysfs; people count from 1.
+    Timer { interval: 3000; running: p.bar.batVisible; repeat: true; triggeredOnStart: true
+            onTriggered: usbOutRead.running = true }
+    function modeLabel(m) {
+        return m === "usb_power_delivery" ? "USB PD"
+             : m === "3.0A" ? "5 V · 3 A"
+             : m === "1.5A" ? "5 V · 1.5 A"
+             : "5 V"                   // "default": plain USB, at most 0.9 A
+    }
+    readonly property var wiredCharging: {
+        const out = []
+        for (const d of UPower.devices.values) {
+            if (!d || d.isLaptopBattery || d === UPower.displayDevice) continue
+            if (d.type === UPowerDeviceType.LinePower || d.type === UPowerDeviceType.Battery
+                || d.type === UPowerDeviceType.Ups) continue
+            if ((d.nativePath || "").indexOf("bluez") >= 0) continue
+            if (d.state !== UPowerDeviceState.Charging && d.state !== UPowerDeviceState.PendingCharge) continue
+            out.push(d)
+        }
+        return out
+    }
+    PkReveal {
+        shown: p.usbOut.length + p.wiredCharging.length > 0
+        PkNote { text: "Charging from this laptop" }
+        PkWell {
+            implicitHeight: outList.implicitHeight + 12
+            radius: 19
+            ColumnLayout {
+                id: outList
+                anchors { left: parent.left; right: parent.right; verticalCenter: parent.verticalCenter }
+                spacing: 0
+                Repeater {
+                    model: p.wiredCharging
+                    delegate: OutRow {
+                        required property var modelData
+                        glyph: Pk.g(0xf011c)                       // md-cellphone
+                        label: modelData.model || "Device"
+                        trail: Math.round(modelData.percentage * 100) + "% · Charging"
+                    }
+                }
+                Repeater {
+                    model: p.usbOut
+                    delegate: OutRow {
+                        required property var modelData
+                        glyph: Pk.g(0xf06a5)                       // md-power-plug
+                        label: "USB-C port " + (Number(modelData.port) + 1)
+                        trail: "Powering · " + p.modeLabel(modelData.mode)
+                    }
+                }
+            }
+        }
+    }
     PkReveal {
         shown: p.bar.ppAvailable
         PkSeg {

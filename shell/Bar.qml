@@ -329,20 +329,18 @@ Scope {
     // zone is reserved) — the same two calls ui-prefs.sh makes for a
     // position change. Hidden, it reserves nothing.
     //
-    // Released 200 ms AFTER it starts to hide, not with it: in the same
-    // frame, the windows grew into the space while the bar was still
-    // sliding out of it (Ahaan: "too quick. Let the bar go away, then the
-    // window expands"). The 260 ms OutCubic slide is ~90% gone by then.
-    // Taken back at once on show, so a window is never under the bar.
-    // A plain value, not a binding: a binding would follow barShown the
-    // first time it hid, before the handler below ever assigned it.
-    property bool barReserves: true
-    readonly property bool barWantsZone: !barAuto || barShown
-    onBarWantsZoneChanged: {
-        if (barWantsZone) { zoneRelease.stop(); barReserves = true }
-        else zoneRelease.restart()
-    }
-    Timer { id: zoneRelease; interval: 200; onTriggered: root.barReserves = root.barWantsZone }
+    // Released the moment it starts to hide, and the slide runs on the
+    // compositor's windowsMove curve and length (hyprland.lua: 300 ms,
+    // "glide" 0.22,1,0.36,1), so the window's edge travels WITH the bar's
+    // and takes the space as it is vacated (Ahaan, 2026-12-11: "make it
+    // seamless so as the bar hides the window takes its space").
+    // History: in the same frame on a 260 ms OutCubic slide, the window
+    // looked "too quick" (2026-11-02), so release moved 200 ms late — and
+    // then the window popped up only after the bar had gone, which read as
+    // a lag. The two moving as one is the answer to both. The refit scripts
+    // still cost ~50 ms (measured: window-rules.sh 33 ms, hyprctl reads
+    // ~20 ms), so the window trails the bar by that, under the bar.
+    readonly property bool barReserves: !barAuto || barShown
     onBarReservesChanged: {
         if (!UiConfig.loaded) return
         const edge = barReserves ? barPos : "none"
@@ -350,7 +348,14 @@ Scope {
                  + "; " + root.shq(root.sideScriptDir + "/window-zoom.sh") + " refit " + edge)
     }
     property real barHideT: barShown ? 0 : 1
-    Behavior on barHideT { NumberAnimation { duration: 260; easing.type: Easing.OutCubic } }
+    // windowsMove's duration and curve (see barReserves): change them together.
+    Behavior on barHideT {
+        NumberAnimation {
+            duration: 300
+            easing.type: Easing.BezierSpline
+            easing.bezierCurve: [0.22, 1, 0.36, 1, 1, 1]
+        }
+    }
     // (The notification center that sat here — a 320 px dropdown under the
     // arch button, ccVisible/ccHeight — became a centre-island tenant on
     // 2026-10-26: Notifications.qml, NotifState.qml. The arch button opens
@@ -854,6 +859,34 @@ Scope {
     property real   wifiTxRate: 0
     property string wifiPing: ""
     property string wifiLoss: ""
+    // NetworkManager's own verdict on the link: full | limited | portal | none
+    // | unknown. Arch ships connectivity checking on (/usr/lib/NetworkManager/
+    // conf.d, uri=http://ping.archlinux.org/nm-check.txt), so "portal" is real
+    // here and not a guess of ours. It is global, not per-device, which is fine:
+    // the panel only shows it while Wi-Fi is the connected link.
+    property string wifiConnectivity: ""
+    readonly property bool wifiLoginRaw: root.wifiConnected
+        && (root.wifiConnectivity === "portal" || root.wifiConnectivity === "limited")
+    // What the panel shows: wifiLoginRaw, but only once it has held for 3 s
+    // AND a fresh check of our own (wifiPortalCheckProc) agrees. Reported by
+    // Ahaan, 2026-12-11: the raw value flashed the Sign-in banner for about a
+    // second on every connect, even to an ordinary hotspot. Just after a link
+    // comes up NM has an address but has not finished its check yet, and
+    // reads "limited" until it does. A real portal still reads "portal" or
+    // "limited" when checked again 3 s later. A link that only needed a
+    // moment reads "full".
+    property bool wifiNeedsLogin: false
+    property bool _wifiLoginSettled: false
+    onWifiLoginRawChanged: root._wifiLoginRearm()
+    onWifiSsidChanged: root._wifiLoginRearm()
+    function _wifiLoginRearm() {
+        root.wifiNeedsLogin = false;
+        root._wifiLoginSettled = false;
+        if (root.wifiLoginRaw) wifiLoginSettle.restart(); else wifiLoginSettle.stop();
+    }
+    Timer { id: wifiLoginSettle; interval: 3000
+            onTriggered: { root._wifiLoginSettled = true;
+                           if (!wifiPortalCheckProc.running) wifiPortalCheckProc.running = true; } }
     property var    wifiNets: []          // [{ssid, signal, secure, known, active}]
     property string wifiPromptSsid: ""    // "" = no password prompt showing
     property string wifiPromptError: ""   // shown inside the prompt box until retyped
@@ -870,9 +903,16 @@ Scope {
     property string wifiMenuSsid: ""      // SSID whose right-click menu is open
     property string wifiPwSsid: ""        // SSID whose saved password is revealed
     property string wifiPwText: ""
-    property string _wifiNewProfile: ""   // profile to roll back if a first-time connect fails
     property var    wifiProfiles: ({})    // real SSID -> saved profile UUID
     readonly property bool wifiConnected: root.wifiSsid !== ""
+    // The network NM is still bringing up (associating, waiting on DHCP),
+    // or "". wifiSsid used to be set as soon as nmcli listed a network as
+    // ACTIVE, which it does from association on, so a link stuck without an
+    // address read as connected (Ahaan's screenshot, 2026-12-11: full Wi-Fi
+    // icon while iBus@MAHE sat in ip-config for 26 s with no lease, after
+    // iwd fell back to it from a failed connect). Now wifiSsid needs NM's
+    // device state 100 (activated); 40-90 is this.
+    property string wifiLinkingSsid: ""
 
     // previous rx/tx sample, for the receiving/sending rate deltas
     property real _wifiPrevRx: -1
@@ -889,10 +929,15 @@ Scope {
             "echo \"signal=$(nmcli -t -f ACTIVE,SIGNAL dev wifi 2>/dev/null | sed -n 's/^yes://p' | head -1)\"; " +
             "echo \"freq=$(nmcli -t -f ACTIVE,FREQ dev wifi 2>/dev/null | sed -n 's/^yes://p' | head -1)\"; " +
             "echo \"rate=$(nmcli -t -f ACTIVE,RATE dev wifi 2>/dev/null | sed -n 's/^yes://p' | head -1)\"; " +
+            "echo \"state=$(nmcli -g GENERAL.STATE device show \"$IF\" 2>/dev/null | cut -d' ' -f1)\"; " +
             "echo \"ip=$(ip -4 -o addr show $IF 2>/dev/null | awk '{print $4}' | cut -d/ -f1 | head -1)\"; " +
             "echo \"gw=$(ip route show default dev $IF 2>/dev/null | awk '{print $3}' | head -1)\"; " +
             "echo \"rx=$(cat /sys/class/net/$IF/statistics/rx_bytes 2>/dev/null)\"; " +
-            "echo \"tx=$(cat /sys/class/net/$IF/statistics/tx_bytes 2>/dev/null)\""]
+            "echo \"tx=$(cat /sys/class/net/$IF/statistics/tx_bytes 2>/dev/null)\"; " +
+            // The cached state: no network request. NM re-checks on its own
+            // every 300 s and on every connect; wifiPortalCheck below forces it
+            // sooner while a sign-in is pending.
+            "echo \"conn=$(nmcli -t -f CONNECTIVITY general 2>/dev/null)\""]
         stdout: StdioCollector { onStreamFinished: {
             var kv = {}, lines = (this.text || "").split("\n");
             for (var i = 0; i < lines.length; i++) {
@@ -901,12 +946,17 @@ Scope {
             }
             root.wifiIface   = kv["iface"] || "";
             root.wifiEnabled = (kv["radio"] || "").trim() === "enabled";
-            root.wifiSsid    = kv["ssid"] || "";
+            // nmcli -t escapes ':' in a field; -g/-t on one field still does.
+            var activeSsid = (kv["ssid"] || "").replace(/\\:/g, ":");
+            var st = parseInt(kv["state"]) || 0;
+            root.wifiSsid        = st === 100 ? activeSsid : "";
+            root.wifiLinkingSsid = st >= 40 && st < 100 ? activeSsid : "";
             root.wifiSignal  = parseInt(kv["signal"]) || 0;
             root.wifiIp      = kv["ip"] || "";
             root.wifiGw      = kv["gw"] || "";
             root.wifiRate    = kv["rate"] || "";
             root.wifiBand = root.wifiBandOf(parseInt(kv["freq"]));
+            root.wifiConnectivity = (kv["conn"] || "").trim();
 
             var rx = parseFloat(kv["rx"]), tx = parseFloat(kv["tx"]);
             var now = Date.now();
@@ -954,7 +1004,13 @@ Scope {
     Process {
         id: wifiProfilesProc
         command: ["sh", "-c",
-            "nmcli -t -f TYPE,UUID,NAME connection show 2>/dev/null | sed -n 's/^802-11-wireless://p' | " +
+            // Most recently used first: with duplicates (this machine had
+            // Airtel_para_1257 plus four numbered copies, from the old
+            // `device wifi connect` path) the first one per SSID wins below,
+            // and that should be the profile that last worked, not the
+            // oldest.
+            "nmcli -t -f TYPE,TIMESTAMP,UUID,NAME connection show 2>/dev/null | sed -n 's/^802-11-wireless://p' | " +
+            "sort -t: -k1,1nr | cut -d: -f2- | " +
             "while IFS= read -r line; do uuid=${line%%:*}; " +
             "s=$(nmcli -g 802-11-wireless.ssid connection show uuid \"$uuid\" 2>/dev/null); " +
             "[ -n \"$s\" ] && printf '%s\\t%s\\n' \"$uuid\" \"$s\"; done"]
@@ -1040,78 +1096,52 @@ Scope {
         stderr: StdioCollector { onStreamFinished: wifiActionProc.errText = (this.text || "").trim(); }
         onExited: (code) => {
             root.wifiBusySsid = "";
-            var rollback = root._wifiNewProfile;
-            root._wifiNewProfile = "";
-
             var actionSsid = root._wifiActionSsid; root._wifiActionSsid = "";
+            wifiActionProc.environment = ({});   // never keep a password around
 
             if (code === 0) {
                 root.wifiPromptSsid = ""; root.wifiError = ""; root.wifiPromptError = "";
                 root.wifiPromptText = ""; root.wifiPromptReveal = false;
-                wifiProfilesProc.running = true;   // the key may have just been saved
             }
             else {
-                var msg = root.wifiFriendlyError(wifiActionProc.errText) || "Connection failed";
-                // A saved network whose stored key is wrong or missing fails
-                // here with nothing offering a way to correct it - which is
-                // exactly the dead end this hit: the prompt only ever opened
-                // for networks that were NOT already saved, so a bad saved
-                // password could never be replaced from this panel. Reopen the
-                // prompt on the network that failed and report it there.
-                if (root.wifiAuthFailed(wifiActionProc.errText) && actionSsid !== "") {
+                // wifi-connect.sh tags its one line of stderr (auth: absent:
+                // noanswer: other:); nmcli's own errors, from disconnect and
+                // forget, are untagged.
+                var raw = wifiActionProc.errText.split("\n").pop() || "";
+                var m = /^(auth|absent|noanswer|other):(.*)$/.exec(raw);
+                var tag = m ? m[1] : "";
+                var msg = (m ? m[2] : raw.replace(/^Error: */, "")) || "Connection failed";
+                // Only a password problem reopens the prompt. Every failure
+                // used to, because NM words every iwd failure as "Secrets were
+                // required" — so a hotspot that was asleep asked for its
+                // password again, and retyping it could never work (Ahaan,
+                // 2026-12-11). wifi-connect.sh tells the cases apart.
+                if (tag === "auth" && actionSsid !== "") {
+                    root.wifiMenuSsid = actionSsid;
                     root.wifiPromptSsid = actionSsid;
                     root.wifiPromptText = "";      // reset the box so it can just be retyped
                     root.wifiPromptReveal = false;
                     root.wifiPromptError = msg;
                     root.wifiError = "";
                 } else {
+                    root.wifiPromptSsid = "";
                     root.wifiError = msg;
                 }
-                // A failed `device wifi connect` still leaves behind the profile
-                // nmcli created for the attempt — so a network you mistyped the
-                // password for becomes "known", and the next click connects
-                // without prompting, fails again, and offers no way back in.
-                // Roll the profile back so it returns to the unknown list and
-                // asks for the password again. Only for a network that was not
-                // already saved, so a transient failure never destroys a real
-                // stored profile.
-                // Belt and braces: only ever delete a profile that was absent
-                // from the saved set when the attempt started AND is not the
-                // network currently connected.
-                if (rollback !== "" && rollback !== root.wifiSsid) {
-                    root.run("nmcli connection delete " + root.wifiProfileRef(rollback));
-                    wifiRollbackRefresh.restart();
-                }
             }
+            // The script may have made or deleted a profile either way.
+            wifiProfilesProc.running = true;
             wifiInfoProc.running = true;
-            wifiListProc.running = true;
         }
     }
-    // nmcli's own wording for a rejected key is "Secrets were required, but not
-    // provided", which reads like a bug rather than "you typed it wrong".
-    // An auth failure means the stored key is wrong or absent - recoverable by
-    // retyping, unlike "out of range" which is not.
-    function wifiAuthFailed(raw) {
-        return /Secrets were required|no secrets|802-1X|Authentication/i.test(String(raw || ""))
-    }
 
-    function wifiFriendlyError(raw) {
-        if (!raw || raw === "") return "";
-        var e = String(raw).replace(/^Error: */, "");
-        if (/Secrets were required|no secrets provided|802-1X supplicant/i.test(e)) return "Incorrect password — check it and try again";
-        if (/No network with SSID/i.test(e))     return "Network not found — scan again";
-        if (/Timeout expired|timed out/i.test(e)) return "Timed out — the network did not respond";
-        if (/not authorized|not permitted/i.test(e)) return "Not permitted";
-        return e.split("\n")[0];
-    }
-
-    function wifiRun(cmd, busySsid) {
+    function wifiRun(cmd, busySsid, env) {
         root.wifiBusySsid = busySsid || "";
         root._wifiActionSsid = busySsid || "";
         root.wifiError = "";
         wifiActionProc.errText = "";
         wifiActionProc.running = false;      // a re-assigned command is ignored while still running
-        wifiActionProc.command = ["sh", "-c", cmd];
+        wifiActionProc.environment = env || ({});
+        wifiActionProc.command = Array.isArray(cmd) ? cmd : ["sh", "-c", cmd];
         wifiActionProc.running = true;
     }
     // `nmcli device wifi connect` reuses an existing saved profile when one
@@ -1130,47 +1160,31 @@ Scope {
     function wifiIsKnown(ssid) {
         return root.wifiProfiles[ssid] !== undefined;
     }
+    // scripts/wifi-connect.sh does the work: a fresh scan first (wakes a
+    // dozing phone hotspot, and iwd connects to what it last saw), one
+    // profile per network, one retry, and an error that says which failure
+    // it was. Its header has the measurements. The password goes in the
+    // environment, not argv.
     function wifiConnect(ssid, password) {
-        // Remember whether this network was already saved, so a failure can tell
-        // a profile nmcli just invented from one that was already there.
         var uuid = root.wifiProfiles[ssid];
-        var hasPw = password && password.length > 0;
-        var c;
-
-        root._wifiNewProfile = "";   // armed only by the creating branch below
-
-        if (hasPw && uuid !== undefined) {
-            // Typed a password for a network that already has a saved profile.
-            // `device wifi connect ... password ...` would connect, but the key
-            // belongs *in the profile* or the next attempt is back to the same
-            // failure - and most of the saved profiles on this machine turned
-            // out to carry key-mgmt=wpa-psk with no psk at all (created via
-            // iwd, whose secrets live in its own store, not NetworkManager's).
-            // So write the key into the profile first, then bring that profile
-            // up: the correction is persisted for every future connect.
-            c = "nmcli connection modify uuid " + root.shq(uuid) +
-                " wifi-sec.key-mgmt wpa-psk wifi-sec.psk " + root.shq(password) +
-                " && nmcli -w 25 connection up uuid " + root.shq(uuid);
-        } else if (hasPw) {
-            // Brand-new network: nmcli creates the profile as it connects.
-            // This is the ONLY branch that can bring a profile into existence,
-            // so it is the only one that may roll one back. Deciding that from
-            // "was it in the saved set" instead was unsafe: the saved set is a
-            // cached snapshot, so a profile created moments earlier by anything
-            // else (impala, nmcli, another panel action) read as new and got
-            // deleted on a failed connect.
-            root._wifiNewProfile = ssid;
-            c = "nmcli -w 25 device wifi connect " + root.shq(ssid) +
-                " password " + root.shq(password);
-        } else {
-            // Known network, first attempt: let the saved profile supply the key.
-            c = "nmcli -w 25 device wifi connect " + root.shq(ssid);
+        var net = root.wifiNets.find(n => n.ssid === ssid);
+        var sec = net ? net.sec : "";
+        if (/802\.1X/.test(sec) && uuid === undefined) {
+            root.wifiError = "This network needs a username — set it up in impala";
+            return;
         }
-        root.wifiRun(c, ssid);
+        var env = {};
+        if (password && password.length > 0) {
+            env.WIFI_PSK = password;
+            // WPA3-only wants SAE; anything that also offers WPA2 takes wpa-psk,
+            // from which iwd still picks SAE when the AP has it.
+            if (/WPA3/.test(sec) && !/WPA[12]/.test(sec)) env.WIFI_KEYMGMT = "sae";
+        }
+        root.wifiRun([root.homeDir + "/.config/scripts/wifi-connect.sh", ssid, uuid !== undefined ? uuid : ""],
+                     ssid, env);
     }
     function wifiDisconnect() {
         if (root.wifiIface === "") return;
-        root._wifiNewProfile = "";
         root.wifiRun("nmcli -w 15 device disconnect " + root.shq(root.wifiIface), root.wifiSsid);
     }
     // Reading a saved PSK back needs no privilege escalation here — nmcli hands
@@ -1208,9 +1222,50 @@ Scope {
         wifiPwProc.running = true;
     }
 
+    // ── Captive portal (college / hotel / bus Wi-Fi that wants a login) ──
+    // The login page is wherever the portal redirects a plain-HTTP request, so
+    // ask for NM's own check URL with curl and open the Location it is bounced
+    // to. Portals that answer with a 200 page of their own (meta-refresh or JS
+    // instead of a redirect) leave redirect_url empty; for those, open
+    // neverssl.com, a site that exists to be plain HTTP forever, so the portal
+    // gets a request it can intercept. On an open internet that is a harmless
+    // page, not an error. Measured on a working link: `200 []`, i.e. the
+    // fallback path, as expected.
+    // The browser is xdg-open's, i.e. whatever Settings -> Defaults chose.
+    // Detached with setsid and every fd closed: see the SIGPIPE rule.
+    property bool _wifiPortalWatch: false
+    function wifiOpenPortal() {
+        root.netVisible = false;             // get the panel out of the browser's way
+        root._wifiPortalWatch = true;
+        wifiPortalWatchEnd.restart();
+        root.run("u=$(curl -s -m 6 -o /dev/null -w '%{redirect_url}' "
+                 + "http://ping.archlinux.org/nm-check.txt 2>/dev/null); "
+                 + "setsid xdg-open \"${u:-http://neverssl.com}\" </dev/null >/dev/null 2>&1 &");
+    }
+    // After signing in, NM would not notice for up to five minutes (its own
+    // re-check interval), and the banner would sit there claiming you still
+    // need to log in. So while a login is pending - panel open, or within five
+    // minutes of pressing Sign in - force a check every 5 s. It is one small
+    // HTTP GET, ~0.9 s measured, and stops the moment the state is "full".
+    Process {
+        id: wifiPortalCheckProc
+        command: ["nmcli", "networking", "connectivity", "check"]
+        stdout: StdioCollector { onStreamFinished: {
+            var c = (this.text || "").trim();
+            if (c !== "") root.wifiConnectivity = c;
+            if (c === "full") root._wifiPortalWatch = false;
+            // The confirmation half of wifiNeedsLogin. A "full" result has
+            // already cleared it, by way of wifiLoginRaw -> _wifiLoginRearm().
+            if (root._wifiLoginSettled && root.wifiLoginRaw) root.wifiNeedsLogin = true;
+        } }
+    }
+    Timer { interval: 5000; repeat: true
+            running: root.wifiNeedsLogin && (root.netVisible || root._wifiPortalWatch)
+            onTriggered: if (!wifiPortalCheckProc.running) wifiPortalCheckProc.running = true }
+    Timer { id: wifiPortalWatchEnd; interval: 300000; onTriggered: root._wifiPortalWatch = false }
+
     function wifiForget(ssid) {
         root.wifiMenuSsid = ""; root.wifiPwSsid = ""; root.wifiPwText = "";
-        root._wifiNewProfile = "";
         root.wifiRun("nmcli connection delete " + root.wifiProfileRef(ssid), ssid);
     }
     function wifiSetEnabled(on) {
@@ -1219,9 +1274,6 @@ Scope {
         wifiEnabledRecheck.restart();
     }
     Timer { id: wifiEnabledRecheck; interval: 700; onTriggered: wifiInfoProc.running = true }
-    // The rollback delete is detached, so re-read the list once it has landed —
-    // otherwise the row can sit in "known" until the next poll.
-    Timer { id: wifiRollbackRefresh; interval: 900; onTriggered: wifiProfilesProc.running = true }
 
     // Two cadences: the live counters/rates want to tick fast, the AP list is
     // a much heavier nmcli call and only needs to keep up with a rescan.
@@ -1251,6 +1303,10 @@ Scope {
         else {
             root._wifiPrevRx = -1; root.wifiRxRate = 0; root.wifiTxRate = 0;
             wifiProfilesProc.running = true;
+            // One scan per opening, so the list is what is in range NOW: iwd
+            // does not rescan while connected, and its cache was minutes
+            // old. ~2.3 s here; the 4 s list poll picks the result up.
+            if (root.wifiEnabled && !wifiScanProc.running) wifiScanProc.running = true;
         }
     }
 
@@ -3263,10 +3319,22 @@ Scope {
         readonly property real areaH: below.height
         // An island with every module unchecked would be an empty pill;
         // the centre one still shows whenever a tenant grows it.
-        visible: rowInner.implicitWidth > 0.5 || extraW > 0.5 || extraH > 0.5
+        //
+        // NOT `visible`. It was, until 2026-12-11: hide both left modules
+        // (settings, workspaces) on an empty workspace — Apps has nothing
+        // to show — and the island went invisible; an invisible GridLayout
+        // is never polished, so its implicitWidth stayed 0 after the
+        // modules were switched back on and the island never came back
+        // until a window gave Apps content (Ahaan's report). Reproduced in
+        // a bare FloatingWindow: GridLayout inside `visible: g.implicitWidth
+        // > 0.5`, child hidden then shown -> implicitWidth stuck at 0. So
+        // the island stays visible to Qt and only fades; readers that
+        // measured `visible` (leftFloor, rightLen) read `shown`.
+        readonly property bool shown: rowInner.implicitWidth > 0.5 || extraW > 0.5 || extraH > 0.5
+        enabled: shown
         // The move between edges: fade out towards the edge it is on, in
         // from the one it is going to (barMove).
-        opacity: root.barFade
+        opacity: shown ? root.barFade : 0
         // barHideT slides it right off its edge (Always hide): 46 clears
         // the 5..39 strip and its 2 px edge.
         transform: Translate {
@@ -3945,10 +4013,10 @@ Scope {
                 // left side is measured by its FLOOR — settings, workspaces
                 // and one app icon plus its "+" — never by its current width,
                 // which depends on this and would make a loop.
-                readonly property real leftFloor: !leftIsland.visible ? 0
+                readonly property real leftFloor: !leftIsland.shown ? 0
                     : 5 + 14 + tasksBox.lenOf(setLbl) + tasksBox.lenOf(wsRow)
                       + (tasksBox.visible ? Math.min(tasksBox.fullLen, tasksBox.pitch - tasks.spacing + tasksBox.pads + tasksBox.plusLen) : 0)
-                readonly property real rightLen: rightIsland.visible ? 5 + rightIsland.width : 0
+                readonly property real rightLen: rightIsland.shown ? 5 + rightIsland.width : 0
                 readonly property real rowRoom: 2 * (bar.width / 2 - Math.max(leftFloor, rightLen) - 10)
 
                 // ── jarvis: the island grows down to show what it did ───────
@@ -5310,13 +5378,19 @@ Scope {
                 BarLabel {
                     id: net
                     // NB: 'state' and 'signal' are reserved in QML, so use safe names.
-                    property string netState: "disconnected"   // "wifi" | "ethernet" | "disconnected"
+                    property string netState: "disconnected"   // "wifi" | "linking" | "ethernet" | "disconnected"
                     property string essid: ""
                     property string signalPct: ""
 
                     visible: root.modOn("network")
-                    text: netState === "wifi" ? "\uf1eb"
+                    text: netState === "wifi" || netState === "linking" ? "\uf1eb"
                           : netState === "ethernet" ? "\uef09" : "\ueb01"
+                    // "linking": associated (operstate up) but no global
+                    // address yet. operstate alone read as connected for a
+                    // link with no DHCP lease (Ahaan's screenshot,
+                    // 2026-12-11: iBus@MAHE stuck in ip-config), so that
+                    // case now draws the glyph at 40%.
+                    baseColor: netState === "linking" ? Qt.rgba(root.col7.r, root.col7.g, root.col7.b, 0.4) : root.col7
 
                     onLeftClicked: root.togglePanel("net")
                     onRightClicked: root.runOnCurrentWorkspace("kitty --title impala zsh -i -c impala")
@@ -5329,7 +5403,9 @@ Scope {
                             "if [ -d \"$i/wireless\" ] || [ -e \"$i/phy80211\" ]; then " +
                             "  e=$(nmcli -t -f active,ssid dev wifi 2>/dev/null | awk -F: '$1==\"yes\"{print $2; exit}'); " +
                             "  q=$(awk -v d=\"$ifc:\" '$1==d{s=$3;sub(/\\./,\"\",s);print int(s*100/70)}' /proc/net/wireless 2>/dev/null); " +
-                            "  echo \"wifi|$e|$q\"; exit 0; " +
+                            "  a=$(ip -o addr show dev \"$ifc\" scope global 2>/dev/null | grep -c inet); " +
+                            "  [ \"${a:-0}\" -gt 0 ] && st=wifi || st=linking; " +
+                            "  echo \"$st|$e|$q\"; exit 0; " +
                             "fi; echo \"ethernet|$ifc|\"; exit 0; done; echo 'disconnected||'"]
                         stdout: StdioCollector {
                             onStreamFinished: {

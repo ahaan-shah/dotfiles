@@ -5,7 +5,9 @@ PkPanel {
     id: p
     title: "Wi-Fi"
     glyph: bar.wifiIcon(bar.wifiSignal)
-    sub: !bar.wifiEnabled ? "Off" : bar.wifiScanning ? "Scanning…" : bar.wifiConnected ? bar.wifiSsid : "Not connected"
+    sub: !bar.wifiEnabled ? "Off" : bar.wifiBusySsid !== "" && bar.wifiBusySsid !== bar.wifiSsid ? "Connecting to " + bar.wifiBusySsid + "…"
+       : bar.wifiLinkingSsid !== "" ? "Connecting to " + bar.wifiLinkingSsid + "…"
+       : bar.wifiScanning ? "Scanning…" : bar.wifiConnected ? bar.wifiSsid : "Not connected"
     hasSwitch: true
     checked: bar.wifiEnabled
     onToggled: (v) => bar.wifiSetEnabled(v)
@@ -14,17 +16,15 @@ PkPanel {
     onGlyphClicked: { bar.netVisible = false; bar.runOnCurrentWorkspace("kitty --title impala zsh -i -c impala") }
 
     property bool listMode: false
-    // Unsaved networks stay off the map until a scan this opening, then stay
-    // on it: gating them on a RUNNING scan, as the old list did, would take a
-    // network away the moment Stop was pressed to look at it.
-    property bool scanned: false
+    // Every network in range, saved or not. Unsaved ones used to wait for a
+    // press of Scan, and Ahaan read that as the panel not finding networks
+    // that impala listed (2026-12-11). The panel scans once on opening
+    // instead (Bar.qml, onNetVisibleChanged).
     Connections {
         target: p.bar
-        function onWifiScanningChanged() { if (p.bar.wifiScanning) p.scanned = true }
-        function onNetVisibleChanged() { if (!p.bar.netVisible) { p.scanned = false; p.listMode = false; radar.forget() } }
+        function onNetVisibleChanged() { if (!p.bar.netVisible) { p.listMode = false; radar.forget() } }
     }
-    readonly property var nets: bar.wifiNets.filter(n => n.known || n.active || p.scanned
-                                    || n.ssid === bar.wifiBusySsid || n.ssid === bar.wifiPromptSsid)
+    readonly property var nets: bar.wifiNets
 
     // A rejected password reopens the prompt on its network, so that wins.
     readonly property string selSsid: bar.wifiPromptSsid !== "" ? bar.wifiPromptSsid : bar.wifiMenuSsid
@@ -57,6 +57,7 @@ PkPanel {
         if (id === "disconnect") bar.wifiDisconnect()
         else if (id === "forget") bar.wifiForget(n.ssid)
         else if (id === "password") bar.wifiTogglePassword(n.ssid)
+        else if (id === "signin") bar.wifiOpenPortal()
         else if (id === "cancel") { const s = n.ssid; clear(); bar.wifiMenuSsid = s }
         else if (id === "connect") {
             if (p.prompting) { if (bar.wifiPromptText !== "") bar.wifiConnect(n.ssid, bar.wifiPromptText); else bar.wifiPromptError = "Type the password first" }
@@ -103,6 +104,59 @@ PkPanel {
                 Stat { n: p.down[0]; u: p.down[1] + " down" }
                 Item { Layout.fillWidth: true }
                 Stat { n: p.up[0]; u: p.up[1] + " up" }
+            }
+        }
+    }
+    // A captive portal: the college/hotel login page. Only shown when NM says
+    // so ("portal"), or says the link has no internet ("limited"), which is
+    // how a portal that also blocks DNS until login reads. Opening the page
+    // when neither is true is still one click away: Sign in on the connected
+    // network's card below, for a portal NM did not catch.
+    PkReveal {
+        shown: p.bar.wifiEnabled && p.bar.wifiNeedsLogin
+        Rectangle {
+            id: portal
+            readonly property bool sure: p.bar.wifiConnectivity === "portal"
+            Layout.fillWidth: true
+            implicitHeight: Math.max(56, portalLines.implicitHeight + 20)
+            radius: Pk.wellRadius
+            color: Qt.tint(Pk.bg, Theme.alpha(Pk.accent, 0.13))
+            border.width: Pk.edgeW
+            border.color: Qt.tint(Pk.bg, Theme.alpha(Pk.accent, 0.42))
+            RowLayout {
+                anchors { fill: parent; leftMargin: 10; rightMargin: 10 }
+                spacing: 11
+                Rectangle {
+                    implicitWidth: 32; implicitHeight: 32; radius: 16
+                    color: Pk.accent
+                    // nf-md-web
+                    PkText { anchors.centerIn: parent; text: Pk.g(0xf059f); color: Pk.bg; font.pixelSize: 16 }
+                }
+                ColumnLayout {
+                    id: portalLines
+                    Layout.fillWidth: true
+                    spacing: 1
+                    PkText {
+                        Layout.fillWidth: true
+                        text: portal.sure ? "Sign-in required" : "No internet"
+                        font.weight: Font.Bold; elide: Text.ElideRight
+                    }
+                    PkText {
+                        Layout.fillWidth: true
+                        text: portal.sure ? p.bar.wifiSsid + " wants you to log in"
+                                          : "This network may want a log-in"
+                        color: Pk.dim; font.pixelSize: Pk.fsSmall; elide: Text.ElideRight
+                    }
+                }
+                Rectangle {
+                    implicitWidth: signLabel.implicitWidth + 26; implicitHeight: 32; radius: 16
+                    color: signHover.hovered ? Theme.alpha(Pk.text, 0.88) : Pk.text
+                    Behavior on color { ColorAnimation { duration: Pk.motionHover } }
+                    PkText { id: signLabel; anchors.centerIn: parent; text: "Sign in"; color: Pk.bg
+                             font.pixelSize: Pk.fsSmall; font.weight: Font.Bold }
+                    HoverHandler { id: signHover; cursorShape: Qt.PointingHandCursor }
+                    TapHandler { onTapped: p.bar.wifiOpenPortal() }
+                }
             }
         }
     }
@@ -194,9 +248,17 @@ PkPanel {
                 const off = { id: "disconnect", glyph: Pk.g(0xf0338), label: "Disconnect", kind: "primary" }
                 const on = { id: "connect", glyph: Pk.g(0xf0337), label: "Connect", kind: "primary" }
                 if (p.prompting) return [on, { id: "cancel", glyph: Pk.g(0xf0156), label: "Cancel" }]
-                if (!n.known) return [n.active ? off : on]
+                // Sign in opens the network's login page (bar.wifiOpenPortal).
+                // It takes Password's place on an open network, which has no
+                // password to show and is what nearly every portal is; on a
+                // secured one only while NM says a login is pending, so the
+                // card never grows past three buttons.
+                const signin = { id: "signin", glyph: Pk.g(0xf059f), label: "Sign in" }
+                const wantsSignin = n.active && (!n.secure || p.bar.wifiNeedsLogin)
+                if (!n.known) return wantsSignin ? [off, signin] : [n.active ? off : on]
                 return [n.active ? off : on,
-                        { id: "password", glyph: Pk.g(0xf0208), label: p.bar.wifiPwSsid === n.ssid ? "Hide" : "Password" },
+                        wantsSignin ? signin
+                            : { id: "password", glyph: Pk.g(0xf0208), label: p.bar.wifiPwSsid === n.ssid ? "Hide" : "Password" },
                         { id: "forget", glyph: Pk.g(0xf0a7a), label: "Forget", kind: "danger" }]
             }
             onAct: (id) => p.act(id)
