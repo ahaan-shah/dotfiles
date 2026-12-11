@@ -5788,6 +5788,7 @@ Scope {
 
         // click anywhere outside the panel -> close
         MouseArea { anchors.fill: parent; onClicked: root.batVisible = false }
+        PanelEsc { armed: root.batVisible; onEscaped: root.batVisible = false }
 
         BatteryPanel {
             bar: root
@@ -5813,6 +5814,7 @@ Scope {
         WlrLayershell.keyboardFocus: root.dispVisible ? WlrKeyboardFocus.OnDemand : WlrKeyboardFocus.None
 
         MouseArea { anchors.fill: parent; onClicked: root.dispVisible = false }
+        PanelEsc { armed: root.dispVisible; onEscaped: root.dispVisible = false }
 
         DisplayPanel {
             bar: root
@@ -5842,6 +5844,9 @@ Scope {
                                      : (root.netVisible ? WlrKeyboardFocus.OnDemand : WlrKeyboardFocus.None)
 
         MouseArea { anchors.fill: parent; onClicked: root.netVisible = false }
+        // Not while the password field is up: it holds focus, and its Esc
+        // cancels the prompt; the next Esc closes the panel.
+        PanelEsc { armed: root.netVisible && root.wifiPromptSsid === ""; onEscaped: root.netVisible = false }
 
         WifiPanel {
             bar: root
@@ -5868,6 +5873,8 @@ Scope {
                                      : (root.btVisible ? WlrKeyboardFocus.OnDemand : WlrKeyboardFocus.None)
 
         MouseArea { anchors.fill: parent; onClicked: root.btVisible = false }
+        // Not while the rename field is up: its Esc cancels the rename.
+        PanelEsc { armed: root.btVisible && root.btRenamePath === ""; onEscaped: root.btVisible = false }
 
         BluetoothPanel {
             bar: root
@@ -5893,6 +5900,7 @@ Scope {
         WlrLayershell.keyboardFocus: root.audVisible ? WlrKeyboardFocus.OnDemand : WlrKeyboardFocus.None
 
         MouseArea { anchors.fill: parent; onClicked: root.audVisible = false }
+        PanelEsc { armed: root.audVisible; onEscaped: root.audVisible = false }
 
         AudioPanel {
             bar: root
@@ -5919,6 +5927,7 @@ Scope {
         WlrLayershell.keyboardFocus: root.tsVisible ? WlrKeyboardFocus.OnDemand : WlrKeyboardFocus.None
 
         MouseArea { anchors.fill: parent; onClicked: root.tsVisible = false }
+        PanelEsc { armed: root.tsVisible; onEscaped: root.tsVisible = false }
 
         TailscalePanel {
             bar: root
@@ -5944,6 +5953,7 @@ Scope {
         WlrLayershell.keyboardFocus: root.agentVisible ? WlrKeyboardFocus.OnDemand : WlrKeyboardFocus.None
 
         MouseArea { anchors.fill: parent; onClicked: root.agentVisible = false }
+        PanelEsc { armed: root.agentVisible; onEscaped: root.agentVisible = false }
 
         AgentsPanel {
             bar: root
