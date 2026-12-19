@@ -463,6 +463,9 @@ QtObject {
             rows: [
                 { id: "enabled", icon: "󰚩", title: "Enable EVE",         kind: "toggle" },
                 { id: "model",   icon: "󰙴", title: "Model",              kind: "menu", sub: "which Claude EVE talks to" },
+                // 2026-12-19, with the card's redesign: Ahaan picks the face
+                // her replies are read in. System font = the shell's own.
+                { id: "font",    icon: "󰛖", title: "Font",               kind: "menu", sub: "what her replies are set in" },
                 // Left/Right step 1..30 days and wrap. Lowering it deletes the
                 // chats past the new age the next time the pill opens.
                 { id: "keep",    icon: "󰃰", title: "Keep chats for",     kind: "cycle",
@@ -708,6 +711,12 @@ QtObject {
         },
 
         "theme/fonts": { title: "Fonts",     icon: "󰛖", list: "fonts",  pref: "UI_FONT", renderInOwnFont: true, width: 560 },
+        // EVE's font: the Fonts page's listing with a "System font" row first
+        // (ui-prefs.sh list ai-fonts), which follows UI_FONT and is the default.
+        "setup/ai/font": { title: "Font",    icon: "󰛖", list: "ai-fonts", pref: "AI_FONT", renderInOwnFont: true, width: 560,
+                           // the same families as Fonts: searched there, or every
+                           // font would come up twice in a root search
+                           noSearch: true },
         "theme/icons": { title: "Icons",     icon: "󰋩", list: "icons",  pref: "ICON_THEME" },
         "theme/gtk":   { title: "GTK theme", icon: "󰏘", list: "themes", pref: "GTK_THEME", width: 560 },
 
@@ -1159,6 +1168,9 @@ QtObject {
                      trail: ({ sonnet: "Sonnet 5.5", haiku: "Haiku 5.5", opus: "Opus 5.5" })[root.aiModel] }
         if (key === "setup/ai" && r.id === "keep")
             return Object.assign({}, r, { value: root.aiKeepDays })
+        if (key === "setup/ai" && r.id === "font")
+            return { id: r.id, icon: r.icon, title: r.title, kind: r.kind, sub: r.sub,
+                     trail: UiConfig.aiFont === "system" || UiConfig.aiFont === "" ? "System font" : UiConfig.aiFont }
         if (key === "setup/ai/model")
             return { id: r.id, icon: r.icon, title: r.title, kind: r.kind, sub: r.sub,
                      value: r.id, active: r.id === root.aiModel }
@@ -1634,7 +1646,9 @@ QtObject {
                 // subtitle, which would break the no-redundant-subtext rule and
                 // read as a label rather than as state.
                 active: (f[3] || "") === "current",
-                font: p.renderInOwnFont ? f[0] : ""
+                // "system" is a row, not a family (Settings -> AI -> Font):
+                // drawn in the shell's own font, which is what it means.
+                font: p.renderInOwnFont && f[0] !== "system" ? f[0] : ""
             })
         }
         return out
@@ -1910,6 +1924,9 @@ QtObject {
             // finder's own web search opens.
             root._sh(root._q(root.scriptDir + "/ui-prefs.sh") + " set " + pref +
                      " " + root._q(row.value) + " " + root._q(row.detail || ""))
+            // EVE's font moves on the press, like the dock's prefs; UiConfig's
+            // own read of ui.conf lands the same value a moment later.
+            if (pref === "AI_FONT") UiConfig.aiFont = row.value
             // Move the "current" mark in the CACHED listing rather than
             // re-running the script. Re-fetching emptied the ListView and
             // repopulated it a moment later, which read as the menu glitching

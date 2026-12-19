@@ -57,6 +57,12 @@ QtObject {
     readonly property color warn:   "#e0b96f"
 
     readonly property string font: UiConfig.fontFamily
+    // What EVE's replies are set in (Settings -> AI -> Font, 2026-12-19).
+    // "system" (the default, and anything empty) follows the shell's own font
+    // above, so a machine that never picked one looks the same as before.
+    // Code, paths and inline code stay monospace whatever this is.
+    readonly property string eveFont: UiConfig.aiFont !== "" && UiConfig.aiFont !== "system"
+                                      ? UiConfig.aiFont : font
 
     function alpha(c, a) { return Qt.rgba(c.r, c.g, c.b, a) }
     // Perceived brightness, 0..1. Split out of contrast() because the palette

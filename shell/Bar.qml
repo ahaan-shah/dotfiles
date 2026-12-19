@@ -366,9 +366,9 @@ Scope {
     // windowsMove's duration and curve (see barReserves): change them together.
     Behavior on barHideT {
         NumberAnimation {
-            duration: 300
+            duration: 350
             easing.type: Easing.BezierSpline
-            easing.bezierCurve: [0.22, 1, 0.36, 1, 1, 1]
+            easing.bezierCurve: [0.33, 1, 0.68, 1, 1, 1]
         }
     }
     // (The notification center that sat here — a 320 px dropdown under the
@@ -4143,6 +4143,9 @@ Scope {
                 // it was a column of one-word lines at the card's width.
                 // A read waiting on a yes with a preview of the file (the
                 // screenshot, the page, the first lines) gets the same room.
+                // 640, from 760 (2026-12-19, JarvisCard's redesign): at 760 a
+                // line ran ~85 characters, past the 60-75 that read easily;
+                // 640 less the card's 20 px insets is ~75 at 15 px.
                 readonly property bool reading: !!shownCard && (shownCard.kind === "reply"
                     || (shownCard.kind === "approve" && !!(shownCard.peekImage || shownCard.peekText)))
                 // Its floor is 150 px above the screen's bottom: Ahaan marked
@@ -4175,7 +4178,7 @@ Scope {
                 // reply -> thinking-words in its first 120 ms and still read as
                 // abrupt; a slow start is what makes it read as a glide.
                 readonly property real jTargetW: big ? Math.min(900, bar.width - 160)
-                                               : reading ? Math.min(760, bar.width - 160)
+                                               : reading ? Math.min(640, bar.width - 160)
                                                : Theme.cardWidth + 30
                 readonly property real jTargetH: Math.min(jcard.wantHeight, maxExtra)
                 property real jW: jTargetW
@@ -5660,7 +5663,8 @@ Scope {
         Rectangle {
             id: jcReplyBox
             readonly property var isl: JarvisState.island
-            readonly property real pad: 16
+            // JarvisCard.pad: the box's edges line up with the reply's text.
+            readonly property real pad: 20
             visible: opacity > 0.01 && !!isl
             // In the island's grown AREA, not its whole box: on a side bar
             // the box includes the bar's column, and the field ran over it
@@ -5718,7 +5722,7 @@ Scope {
                 anchors.verticalCenter: parent.verticalCenter
                 width: parent.width - x - 14
                 verticalAlignment: TextInput.AlignVCenter
-                font.family: Theme.font
+                font.family: Theme.eveFont
                 font.pixelSize: Theme.fsRow
                 color: Theme.text
                 clip: true

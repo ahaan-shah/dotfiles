@@ -26,6 +26,8 @@
 #                        capabilities; advanced starts jarvis/broker.py
 #       AI_KEEP_DAYS     (1..30) — Settings -> AI -> Keep chats for; EVE deletes a
 #                        conversation (transcript and all) unused this many days
+#       AI_FONT          (system | a fontconfig family) — Settings -> AI -> Font;
+#                        what EVE's replies are set in; system = UI_FONT
 #       NOTIF_DND        (on|off) — Settings -> Setup -> Notifications; on: no
 #                        island drop and no sound, the center still fills
 #       NOTIF_SOUND      (on|off) — play NOTIF_SOUND_NAME on arrival
@@ -64,7 +66,7 @@ CONF="${XDG_CONFIG_HOME:-$HOME/.config}/scripts/ui.conf"
 
 die() { echo "ui-prefs: $*" >&2; exit 1; }
 
-VALID_KEYS="UI_FONT ICON_THEME GTK_THEME PALETTE DEFAULT_BROWSER DEFAULT_TERMINAL DEFAULT_EDITOR DEFAULT_BROWSER_DESKTOP DEFAULT_PDF DOCK_AUTOHIDE DOCK_POSITION DOCK_ENABLED SWITCHER_SPECIAL BAR_POSITION BAR_HIDDEN BAR_STYLE BAR_AUTOHIDE AI_ENABLED AI_MODEL AI_LEVEL AI_KEEP_DAYS NOTIF_DND NOTIF_SOUND NOTIF_SOUND_NAME NOTIF_AUTODISMISS NOTIF_DURATION"
+VALID_KEYS="UI_FONT ICON_THEME GTK_THEME PALETTE DEFAULT_BROWSER DEFAULT_TERMINAL DEFAULT_EDITOR DEFAULT_BROWSER_DESKTOP DEFAULT_PDF DOCK_AUTOHIDE DOCK_POSITION DOCK_ENABLED SWITCHER_SPECIAL BAR_POSITION BAR_HIDDEN BAR_STYLE BAR_AUTOHIDE AI_ENABLED AI_MODEL AI_LEVEL AI_KEEP_DAYS AI_FONT NOTIF_DND NOTIF_SOUND NOTIF_SOUND_NAME NOTIF_AUTODISMISS NOTIF_DURATION"
 
 # ── store ────────────────────────────────────────────────────────────────
 
@@ -173,6 +175,7 @@ effective() {
         GTK_THEME)
             gsettings get org.gnome.desktop.interface gtk-theme 2>/dev/null | tr -d "'" || true ;;
         DEFAULT_TERMINAL) printf 'kitty' ;;
+        AI_FONT)          printf 'system' ;;
         DEFAULT_EDITOR)   printf 'vim' ;;
         DEFAULT_BROWSER)
             # xdg-settings answers with a .desktop name; the list is keyed by
@@ -661,6 +664,13 @@ case "$cmd" in
             # Whole days, 1 to 30, no leading zero. jarvis/chat.py re-checks.
             AI_KEEP_DAYS=*)
                 [[ "$val" =~ ^([1-9]|[12][0-9]|30)$ ]] || die "bad value for $key: $val" ;;
+            # A family name goes into ui.conf as KEY="value" and UiConfig reads
+            # it back by pattern, so nothing that could end or escape the
+            # quotes; "system" follows UI_FONT (Theme.eveFont).
+            AI_FONT=*)
+                case "$val" in
+                    ''|*'"'*|*'\'*|*'$'*|*'`'*|*$'\n'*|*$'\t'*) die "bad value for $key: $val" ;;
+                esac ;;
             # Closed sets, like the dock's: NotifState reads these verbatim.
             NOTIF_DND=on|NOTIF_DND=off|NOTIF_SOUND=on|NOTIF_SOUND=off) ;;
             NOTIF_AUTODISMISS=on|NOTIF_AUTODISMISS=off) ;;
@@ -737,6 +747,9 @@ case "$cmd" in
     list)
         case "${2:-}" in
             fonts)     list_fonts     | mark "$(effective UI_FONT)" ;;
+            # EVE's font (Settings -> AI -> Font): the same families, after a
+            # first row that follows the shell's font, which is the default.
+            ai-fonts)  { printf 'system\tSystem font\t\t\n'; list_fonts; } | mark "$(effective AI_FONT)" ;;
             icons)     list_icons     | mark "$(effective ICON_THEME)" ;;
             themes)    list_themes    | mark "$(effective GTK_THEME)" ;;
             # Not piped through `mark`: palette.sh marks its own current row,
@@ -748,14 +761,14 @@ case "$cmd" in
             terminals) list_terminals | mark "$(effective DEFAULT_TERMINAL)" ;;
             editors)   list_editors   | mark "$(effective DEFAULT_EDITOR)" ;;
             pdf)       list_pdf_viewers | mark "$(effective DEFAULT_PDF)" ;;
-            *) die "usage: ui-prefs.sh list fonts|icons|themes|palettes|browsers|terminals|editors|pdf" ;;
+            *) die "usage: ui-prefs.sh list fonts|ai-fonts|icons|themes|palettes|browsers|terminals|editors|pdf" ;;
         esac
         ;;
 
     *)
         echo "usage: $(basename "$0") get <KEY>" >&2
         echo "       $(basename "$0") set <KEY> <VALUE> [DETAIL]" >&2
-        echo "       $(basename "$0") list fonts|icons|themes|palettes|browsers|terminals|editors|pdf" >&2
+        echo "       $(basename "$0") list fonts|ai-fonts|icons|themes|palettes|browsers|terminals|editors|pdf" >&2
         exit 2
         ;;
 esac

@@ -90,6 +90,9 @@ QtObject {
     // the notification duration. jarvis/chat.py reads ui.conf itself when it
     // prunes, so this is only what the settings row shows.
     property string aiKeepDays: "7"
+    // The font EVE's replies are set in (Settings -> AI -> Font, 2026-12-19):
+    // a fontconfig family, or "system" for the shell's own (Theme.eveFont).
+    property string aiFont: "system"
     // Notifications (Settings -> Setup -> Notifications, 2026-11-02).
     // Every default is what the daemon did before the page existed: DND off,
     // silent, the island drop ends by itself after 2.5 s. notifSound is the
@@ -209,6 +212,7 @@ QtObject {
             "AI_MODEL":         "aiModel",
             "AI_LEVEL":         "aiLevel",
             "AI_KEEP_DAYS":     "aiKeepDays",
+            "AI_FONT":          "aiFont",
             "NOTIF_DND":        "notifDnd",
             "NOTIF_SOUND":      "notifSound",
             "NOTIF_SOUND_NAME": "notifSoundName",

@@ -31,7 +31,182 @@ function esc(s) {
 // stays a link; there is no room to draw it in a line of text.
 const IMAGE = /!\[([^\]]*)\]\(\s*<?([^)\s>]+)>?(?:\s+"[^"]*")?\s*\)/g
 const IMAGE_LINE = /^\s*(?:!\[[^\]]*\]\(\s*<?[^)\s>]+>?(?:\s+"[^"]*")?\s*\)\s*)+$/
-function blocks(md) {
+
+// The card's shapes (2026-12-19, the redesign Ahaan picked off a mockup:
+// "Id like all of it"). On top of fences and images, a reply is cut into:
+//   { type: "lead", md, variant: "lead" | "figure" | "verdict", verdict }
+//        the first paragraph, when it is short: the answer, set larger, so a
+//        glance is enough. All bold and short = a figure (a formula, a
+//        number); starting "Yes," / "No." / "Mostly, yes" = a verdict.
+//   { type: "step", n, md }   one item of a numbered list, drawn with a badge
+//   { type: "callout", tone, label, md }
+//        a quote opening with Note / Tip / Warning ([!NOTE] too), or with a
+//        bold condition ("> **If it says True:** ...") = an outcome panel;
+//        md is the quote's own text and is cut into blocks again, so code
+//        inside one is a real code panel. A plain quote stays prose.
+//   { type: "table", head: [cells], rows: [[cells]] }
+//        drawn by JarvisCard as real cells: Qt's rich text paints a cell's
+//        background behind its text only, never its padding (measured
+//        offscreen, four markups), so a striped HTML table came out as bars
+//        with gaps between the columns.
+//   { type: "sources", links: [{ url, label }] }
+//        a closing "Sources: [a](u), [b](u)" line, drawn as chips.
+// A code block straight after a step carries inStep, and sits under the
+// step's text instead of at the margin. `nested` (a callout's inside) gets
+// steps and callouts but no lead and no sources.
+function blocks(md, nested) {
+    const out = []
+    const raw = rawBlocks(md)
+    for (let i = 0; i < raw.length; i++) {
+        if (raw[i].type !== "text") { out.push(raw[i]); continue }
+        for (const b of shapes(raw[i].md)) out.push(b)
+    }
+    // A code block under a step: only blank lines between the two.
+    for (let i = 1; i < out.length; i++)
+        if (out[i].type === "code" && (out[i - 1].type === "step" || (out[i - 1].type === "code" && out[i - 1].inStep)))
+            out[i].inStep = true
+    if (nested) return out
+    // The lead: the first paragraph of the first block, if that is prose.
+    if (out.length && out[0].type === "text") {
+        const lines = out[0].md.replace(/^\s*\n/, "").split("\n")
+        let k = 0
+        while (k < lines.length && lines[k].trim() !== "") k++
+        const first = lines.slice(0, k).join(" ").trim()
+        const rest = lines.slice(k).join("\n")
+        const plain = first !== "" && !/^(#{1,6}\s|[-*+]\s|\d+[.)]\s|>|\||!\[)/.test(first)
+        const lead = plain ? leadOf(first) : null
+        if (lead) {
+            out.splice(0, 1, lead)
+            if (rest.trim() !== "") out.splice(1, 0, { type: "text", md: rest })
+        }
+    }
+    // Sources: the last paragraph of the last block, if it is only links.
+    const last = out[out.length - 1]
+    if (last && last.type === "text") {
+        const paras = last.md.replace(/\s+$/, "").split(/\n\s*\n/)
+        const src = sourcesOf(paras[paras.length - 1])
+        if (src) {
+            paras.pop()
+            if (paras.join("").trim() === "") out.pop()
+            else last.md = paras.join("\n\n")
+            out.push(src)
+        }
+    }
+    return out
+}
+
+// Short enough to be the answer rather than the start of an essay: past this
+// a 17 px paragraph is a wall. Measured against Ahaan's replies: their first
+// paragraphs ran 40-230 characters.
+const LEAD_MAX = 260
+// Punctuation after the word is required: "No problem!" is not a verdict.
+const VERDICT = /^(?:\*\*)?((?:mostly|probably|partly|basically),?\s+(?:yes|no)|not (?:quite|really|exactly)|yes and no|yes|no|probably not|partly)(?:\*\*)?([,.:;!]|\s[\u2014\u2013-])(?:\*\*)?\s*/i
+function leadOf(p) {
+    if (p.length > LEAD_MAX) return null
+    // All bold: "**a³ − b³ = (a − b)(a² + ab + b²)**"
+    const fig = /^\*\*([^*]+)\*\*\.?$/.exec(p)
+    if (fig && fig[1].length <= 90) return { type: "lead", variant: "figure", md: fig[1] }
+    const v = VERDICT.exec(p)
+    if (v && p.length > v[0].length) {
+        // The word keeps its own punctuation ("No," / "Mostly, yes,"): without
+        // it "No C is usually faster" read as one odd phrase (Ahaan, 2026-12-20).
+        const punct = v[2].trim()
+        const word = v[1].charAt(0).toUpperCase() + v[1].slice(1) + (/^[\u2014\u2013-]$/.test(punct) ? " " + punct : punct)
+        return { type: "lead", variant: "verdict", verdict: word, md: p.slice(v[0].length) }
+    }
+    return { type: "lead", variant: "lead", md: p }
+}
+
+const LINK_MD = /\[([^\]]+)\]\(\s*<?(https?:\/\/[^)\s>]+)>?(?:\s+"[^"]*")?\s*\)/g
+function sourcesOf(p) {
+    const m = /^\s*(?:\*\*|_)?sources?(?:\*\*|_)?\s*:\s*(?:\*\*)?([\s\S]*)$/i.exec(p || "")
+    if (!m) return null
+    const links = []
+    let body = m[1].replace(LINK_MD, (_, label, url) => { links.push({ url: url, label: label }); return " " })
+    body = body.replace(/<?(https?:\/\/[^\s<>()]+[^\s<>().,;:!?'"])>?/g, u => {
+        links.push({ url: u.replace(/^<|>$/g, ""), label: "" }); return " " })
+    // Nothing but separators may be left, or this was a sentence about sources.
+    if (!links.length || body.replace(/[\s,;·•|*_-]|\band\b/g, "") !== "") return null
+    return { type: "sources", links: links }
+}
+
+// One text block into prose, steps and callouts.
+const ITEM = /^ {0,3}(\d+)[.)]\s+(.*)$/
+const CALLOUT = /^\[!(note|tip|info|important|warning|caution)\]\s*(.*)$/i
+const CALLOUT_WORD = /^(?:\*\*)?(note|tip|info|important|warning|caution|heads up)(?:\*\*)?\s*[:.](?:\*\*)?\s*(.*)$/i
+const CASE = /^\*\*((?:if|when|otherwise|else|on|for)\b[^*]*?)[:.]?\*\*[:.]?\s*(.*)$/i
+function shapes(md) {
+    const out = []
+    const lines = String(md).split("\n")
+    let text = []
+    const flush = () => { if (text.join("").trim() !== "") out.push({ type: "text", md: text.join("\n") }); text = [] }
+    for (let i = 0; i < lines.length; i++) {
+        const ln = lines[i]
+        if (/^\s*\|.*\|\s*$/.test(ln) && /^\s*\|?[\s:|-]+\|?\s*$/.test(lines[i + 1] || "") && /-/.test(lines[i + 1] || "")) {
+            flush()
+            const cells = r => r.trim().replace(/^\||\|$/g, "").split("|").map(x => x.trim())
+            const head = cells(ln), rows = []
+            let j = i + 2
+            while (j < lines.length && /^\s*\|.*\|\s*$/.test(lines[j])) {
+                const r = cells(lines[j++])
+                while (r.length < head.length) r.push("")
+                rows.push(r.slice(0, head.length))
+            }
+            out.push({ type: "table", head: head, rows: rows })
+            i = j - 1
+            continue
+        }
+        if (/^\s*>/.test(ln)) {
+            const q = []
+            let j = i
+            while (j < lines.length && /^\s*>/.test(lines[j])) q.push(lines[j++].replace(/^\s*>\s?/, ""))
+            const head = q[0] || ""
+            let m, tone = "", label = "", first = head
+            if ((m = CALLOUT.exec(head))) { tone = m[1].toLowerCase(); first = m[2] }
+            else if ((m = CALLOUT_WORD.exec(head))) { tone = m[1].toLowerCase(); first = m[2] }
+            else if ((m = CASE.exec(head))) { tone = "case"; label = m[1].trim(); first = m[2] }
+            if (!tone) { for (const x of lines.slice(i, j)) text.push(x); i = j - 1; continue }
+            if (tone === "heads up" || tone === "caution" || tone === "important") tone = "warning"
+            if (tone === "info") tone = "note"
+            flush()
+            // "> **If it says True:** add it" reads "Add it" once the
+            // condition is the tag above it.
+            q[0] = first.charAt(0).toUpperCase() + first.slice(1)
+            out.push({ type: "callout", tone: tone, label: label, md: q.join("\n").replace(/^\s*\n/, "") })
+            i = j - 1
+            continue
+        }
+        const it = ITEM.exec(ln)
+        if (it) {
+            flush()
+            const body = [it[2]]
+            let j = i + 1
+            for (; j < lines.length; j++) {
+                const l = lines[j]
+                if (l.trim() === "") {
+                    // A blank line ends the item unless the next line is indented.
+                    let k = j + 1
+                    while (k < lines.length && lines[k].trim() === "") k++
+                    if (k < lines.length && /^( {2,}|\t)\S/.test(lines[k])) { body.push(""); continue }
+                    break
+                }
+                if (ITEM.exec(l) || /^\s*(#{1,6}\s|>|\|)/.test(l)) break
+                body.push(l)
+            }
+            // The item's own lines, out-dented by the least indent among them.
+            const ind = body.slice(1).filter(l => l.trim() !== "").map(l => l.length - l.replace(/^\s+/, "").length)
+            const cut = ind.length ? Math.min.apply(null, ind) : 0
+            out.push({ type: "step", n: it[1], md: [body[0]].concat(body.slice(1).map(l => l.slice(Math.min(cut, l.length)))).join("\n") })
+            i = j - 1
+            continue
+        }
+        text.push(ln)
+    }
+    flush()
+    return out
+}
+
+function rawBlocks(md) {
     const out = []
     const lines = String(md || "").replace(/\r/g, "").split("\n")
     let text = [], code = null
@@ -91,7 +266,7 @@ function inline(s, c) {
     s = s.replace(/`([^`]+)`/g, (_, t) => {
         // A code span that names a real file takes the link colour, so it
         // reads as something to click and not just as code.
-        const span = '<span style="font-family:monospace; background-color:' + c.codeBg +
+        const span = '<span style="font-family:monospace; font-size:' + Math.max(10, c.size - 2) + 'px; background-color:' + c.codeBg +
                      '; color:' + (files[t] ? c.link : c.codeFg) + '">&nbsp;' + esc(t) + "&nbsp;</span>"
         return files[t] ? fileLink(t, span) : hold(span)
     })
@@ -123,7 +298,11 @@ function html(md, c) {
     const out = []
     let para = []
     let lists = []          // open lists: { tag, indent }
-    const p = (body, style) => '<p style="margin-top:0; margin-bottom:9px;' + (style || "") + '">' + body + "</p>"
+    // 130 %: the mockup's 155 was "too much" once live (Ahaan, 2026-12-20:
+    // "If its 1.5 make it 1.3"). Qt's rich text takes a percentage here
+    // (QTextBlockFormat::ProportionalHeight); TextEdit has no lineHeight of
+    // its own. 12 px between paragraphs, from 9.
+    const p = (body, style) => '<p style="margin-top:0; margin-bottom:12px; line-height:130%;' + (style || "") + '">' + body + "</p>"
     const flush = () => { if (para.length) { out.push(p(inline(para.join(" "), c))); para = [] } }
     const closeLists = (to) => { while (lists.length > to) out.push("</" + lists.pop().tag + ">") }
 
@@ -134,7 +313,7 @@ function html(md, c) {
         let m = /^(#{1,6})\s+(.*?)\s*#*\s*$/.exec(ln)
         if (m) {
             flush(); closeLists(0)
-            const size = [0, 1.3, 1.18, 1.08, 1, 1, 1][m[1].length]
+            const size = [0, 1.4, 1.25, 1.1, 1, 1, 1][m[1].length]
             out.push(p(inline(m[2], c), " margin-top:6px; font-weight:600; font-size:" + Math.round(c.size * size) +
                        "px; color:" + c.strong))
             continue
@@ -158,7 +337,7 @@ function html(md, c) {
                 out.push("<" + tag + ' style="margin-top:0; margin-bottom:6px; -qt-list-indent:' + (lists.length + 1) + '">')
                 lists.push({ tag: tag, indent: indent })
             }
-            out.push('<li style="margin-bottom:3px">' + inline(m[3], c) + "</li>")
+            out.push('<li style="margin-bottom:4px; line-height:130%">' + inline(m[3], c) + "</li>")
             continue
         }
         if (/^\s*>/.test(ln)) {
@@ -176,12 +355,17 @@ function html(md, c) {
             const cells = r => r.trim().replace(/^\||\|$/g, "").split("|").map(x => x.trim())
             const head = cells(ln)
             i += 2
-            let t = '<table cellspacing="0" cellpadding="6" style="margin-bottom:10px; border-collapse:collapse">'
-            // Qt draws no cell borders from CSS; the header gets a shade instead.
+            let t = '<table width="100%" cellspacing="0" cellpadding="7" style="margin-bottom:12px; border-collapse:collapse">'
+            // Qt draws no cell borders from CSS; the header gets a shade
+            // instead, and every other row a fainter one (the mockup's
+            // stripes), so a row can be followed across.
             t += "<tr>" + head.map(h => '<td bgcolor="' + c.codeBg + '" style="font-weight:600; color:' + c.strong + '">' +
                                         inline(h, c) + "</td>").join("") + "</tr>"
-            while (i < lines.length && /^\s*\|.*\|\s*$/.test(lines[i]))
-                t += "<tr>" + cells(lines[i++]).map(x => "<td>" + inline(x, c) + "</td>").join("") + "</tr>"
+            let row = 0
+            while (i < lines.length && /^\s*\|.*\|\s*$/.test(lines[i])) {
+                const bg = row++ % 2 ? ' bgcolor="' + (c.zebra || c.codeBg) + '"' : ""
+                t += "<tr>" + cells(lines[i++]).map(x => "<td" + bg + ">" + inline(x, c) + "</td>").join("") + "</tr>"
+            }
             i--
             out.push(t + "</table>")
             continue
@@ -197,7 +381,7 @@ function html(md, c) {
     }
     flush(); closeLists(0)
     // The last block's bottom margin would pad the card for nothing.
-    return out.join("").replace(/margin-bottom:9px;([^>]*>)(?![\s\S]*margin-bottom:9px)/, "margin-bottom:0;$1")
+    return out.join("").replace(/margin-bottom:12px;([^>]*>)(?![\s\S]*margin-bottom:12px)/, "margin-bottom:0;$1")
 }
 
 // ── code ─────────────────────────────────────────────────────────────────
@@ -207,7 +391,11 @@ const KEYWORDS = new Set(("if else elif fi then do done while for in case esac f
     "public private protected static final abstract async await switch default throw throws catch typeof instanceof " +
     "void struct union impl fn mut pub use mod match loop where trait crate self Self package func go defer select " +
     "chan map range local end require export readonly property signal pragma echo unset declare source").split(" "))
+// PowerShell is here too: it comments with #, and as C-like its URLs'
+// "//" turned the rest of the line into a comment (seen 2026-12-19:
+// `irm https://claude.ai/install.ps1 | iex` greyed out after "https:").
 const HASH_COMMENT = new Set(["", "sh", "bash", "zsh", "shell", "console", "py", "python", "rb", "ruby", "yaml",
+                              "powershell", "ps1", "pwsh", "ps",
                               "yml", "toml", "conf", "ini", "make", "makefile", "dockerfile", "r", "perl", "nix",
                               "fish", "text", "txt", "cmake"])
 const DASH_COMMENT = new Set(["lua", "sql", "haskell", "hs"])
@@ -216,7 +404,8 @@ function highlight(code, lang, c) {
     lang = String(lang || "").toLowerCase()
     const span = (col, t, extra) => '<span style="color:' + col + (extra || "") + '">' + esc(t) + "</span>"
     const parts = []
-    const shell = ["", "sh", "bash", "zsh", "shell", "console", "fish"].indexOf(lang) >= 0
+    // PowerShell's $variables take the variable colour, as a shell's do.
+    const shell = ["", "sh", "bash", "zsh", "shell", "console", "fish", "powershell", "ps1", "pwsh", "ps"].indexOf(lang) >= 0
     const hash = HASH_COMMENT.has(lang), dash = DASH_COMMENT.has(lang)
     const cLike = !hash && !dash
     const re = new RegExp([
