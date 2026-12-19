@@ -149,7 +149,9 @@ Scope {
     // The islands are 34 across on a side bar — the same thickness a top
     // bar's row is tall — so they sit 5px in from the screen edge and 5px
     // short of the zone's line, as they do under a top bar.
-    readonly property int barStrip: 34
+    // (31, and 0 px in, on a compact bar: barFlush, below.)
+    readonly property int barStrip: barFlush ? 31 : 34
+    readonly property int barInset: barFlush ? 0 : 5
     // Every module's length along a side bar's column, so the column is an
     // even rhythm whatever each module is drawn with (see BarLabel.cellH).
     readonly property int barPitch: 26
@@ -295,12 +297,25 @@ Scope {
     // 1 s after it leaves (barGrace, the dock's grace), and for as long as
     // anything hangs off it — a dropdown, a tenant, an announcement, EVE's
     // orb in flight. barHideT is the slide, 0 shown .. 1 hidden.
-    readonly property bool barFull: UiConfig.barStyle === "full"
+    //
+    // Compact (2026-12-15) is Full length taken to the edge. Ahaan: "makes
+    // the bar touch the top of the screen and full length, no floating pills
+    // but one strip that runs the screen left to right. So it auto triggers
+    // full length". So barFull is true for it and everything that asks
+    // barFull (joins, grown islands) is shared; barFlush adds only the
+    // geometry: no inset, square ends, a line on the inner edge alone, and
+    // 31 px instead of 34 — the same 20 px row, 4 px clear above it, 5 below
+    // and the 2 px line. (It was 30, 4 and 4, for an hour: Ahaan, on seeing
+    // it, "a tad bit more room at the bottom inside side"; then
+    // 32, 4 and 6: "make it 1px".) One ui.conf key for all three styles, so "compact
+    // but not full length" cannot be written down.
+    readonly property bool barFlush: UiConfig.barStyle === "compact"
+    readonly property bool barFull: barFlush || UiConfig.barStyle === "full"
     readonly property bool barAuto: UiConfig.barAutohide === "on"
     // The zone the bar reserves when it reserves one (each bar's `zone`).
     // Dropdowns need it under Always hide, where the windows they live in
     // no longer start past it.
-    readonly property int barZone: 42
+    readonly property int barZone: UiConfig.barZone
     // The bar's ground: 0.9 as tuned (Island has why), opaque when it
     // overlays windows under Always hide.
     // (Kept opaque under Always hide even though it reserves its zone while
@@ -3308,7 +3323,10 @@ Scope {
         // Todo.qml, ...) draw over exactly this rect, so they follow the
         // island to any edge without knowing which one it is.
         readonly property bool vert: root.barVert
-        readonly property real rowH: rowInner.implicitHeight + 14
+        // 7 px either end; on a compact top bar 4 above, and 5 + the strip's
+        // 2 px line below (barFlush has why it is not even).
+        readonly property bool slim: root.barFlush && !vert
+        readonly property real rowH: rowInner.implicitHeight + (slim ? 11 : 14)
         // The row's own width, whatever a tenant has widened the island to
         // (the Apps module measures its room against the centre one's).
         readonly property real rowW: rowInner.implicitWidth + 14
@@ -3416,9 +3434,11 @@ Scope {
             flow: isl.vert ? GridLayout.TopToBottom : GridLayout.LeftToRight
             rowSpacing: 0; columnSpacing: 0
             // The column hugs the bar's side of the island, the row its top.
+            // (Compact: 1 px towards the screen's edge, off the inner line.)
             x: isl.vert ? (root.barPos === "right" ? isl.width - isl.stripW : 0) + (isl.stripW - width) / 2
+                          + (root.barFlush ? (root.barPos === "right" ? 1 : -1) : 0)
                         : (isl.width - width) / 2
-            y: isl.vert ? (isl.height - height) / 2 : 7
+            y: isl.vert ? (isl.height - height) / 2 : isl.slim ? 4 : 7
         }
         // ── flush with a full-length strip ──────────────────────────────
         // Grown on a full-length bar, the island shares the strip's outer
@@ -3434,9 +3454,11 @@ Scope {
         Rectangle {   // the leading corner + side: left on top, upper on a side bar
             color: isl.groundColor; visible: !isl.vert && root.barFull && isl.bgA > 0.01
             x: isl.vert ? (root.barPos === "right" ? isl.width - isl.stripW : 0) + isl.border.width : 0
-            y: isl.vert ? 0 : isl.border.width
-            width: isl.vert ? isl.stripW - 2 * isl.border.width : isl.joinR
-            height: isl.vert ? isl.joinR : isl.rowH - 2 * isl.border.width
+            // A compact strip has no outer line, so the island's own top edge
+            // must go as well: this one patch then covers the whole row.
+            y: isl.vert || isl.slim ? 0 : isl.border.width
+            width: isl.vert ? isl.stripW - 2 * isl.border.width : isl.slim ? isl.width : isl.joinR
+            height: isl.vert ? isl.joinR : isl.rowH - isl.border.width - y
         }
         Rectangle {   // the trailing one: right on top, lower on a side bar
             color: isl.groundColor; visible: !isl.vert && root.barFull && isl.bgA > 0.01
@@ -3626,7 +3648,7 @@ Scope {
             //       Measured: 3 px of wallpaper then the 2 px border on every
             //       side. 43 (4 px) is the in-between if 3 is too tight.
             //   It is root.barZone, so dropdowns, Always hide and the
-            //   scripts' BAR_ZONE agree with it.
+            //   scripts' BAR_ZONES agree with it.
             //
             // Tiled windows take gaps_out top = 0 (hyprland.lua), so their
             // border starts on this line; SUPER+D (window-zoom.sh) reads it
@@ -3671,13 +3693,19 @@ Scope {
             }
             // The full-length bar's ground: one strip on the islands' line
             // (5 px in from every edge), worn exactly as an island is.
+            //
+            // Compact: flush with the screen, and only the inner line should
+            // show. `over` runs the rectangle that far past the surface on its
+            // other three sides, taking their lines and the rounded corners
+            // off screen with it; the line left is the same drawing as ever.
             Rectangle {
                 id: fullStrip
                 visible: root.barFull
-                x: root.barPos === "right" ? bar.width - 5 - root.barStrip : 5
-                y: 5
-                width: root.barVert ? root.barStrip : bar.width - 10
-                height: root.barVert ? bar.height - 10 : root.barStrip
+                readonly property real over: root.barFlush ? 20 : 0
+                x: root.barPos === "right" ? bar.width - root.barInset - root.barStrip : root.barInset - over
+                y: root.barInset - over
+                width: root.barVert ? root.barStrip + over : bar.width - 2 * root.barInset + 2 * over
+                height: root.barVert ? bar.height - 2 * root.barInset + 2 * over : root.barStrip + over
                 radius: Theme.rowRadius
                 // As opaque as the centre island whenever that is more so (a
                 // grown island goes opaque to be read over windows): at 0.9
@@ -3716,8 +3744,8 @@ Scope {
             Island {
                 id: leftIsland
                 // margin:5px. On a side bar: the top of the column.
-                x: root.barPos === "right" ? bar.width - 5 - width : 5
-                y: root.barVert ? 5 : 22 - rowH / 2   // the row stays at y 5-39, however tall the island grows
+                x: root.barPos === "right" ? bar.width - root.barInset - width : root.barInset
+                y: root.barVert ? root.barInset : root.barInset + (root.barStrip - rowH) / 2   // the row stays at y 5-39, however tall the island grows
 
                 // "󰣇" → the settings menu (2026-10-26, Ahaan). It opened the
                 // notification center until that moved into the centre island
@@ -3841,7 +3869,7 @@ Scope {
                     readonly property real room: {
                         const centreStart = vert ? (bar.height - centerIsland.rowH) / 2
                                                  : (bar.width - centerIsland.rowW) / 2
-                        return centreStart - 10 - 5 - 14 - lenOf(setLbl) - lenOf(wsRow)
+                        return centreStart - 10 - root.barInset - 14 - lenOf(setLbl) - lenOf(wsRow)
                     }
                     readonly property real fullLen: count * pitch - tasks.spacing + pads
                     readonly property bool overflow: fullLen > room
@@ -3997,10 +4025,10 @@ Scope {
                 id: centerIsland
                 // Centred along the bar. On a side bar it grows about the
                 // screen's middle, so its column stays put while it opens.
-                x: root.barVert ? (root.barPos === "right" ? bar.width - 5 - width : 5)
+                x: root.barVert ? (root.barPos === "right" ? bar.width - root.barInset - width : root.barInset)
                                 : Math.round((bar.width - width) / 2)
                 y: root.barVert ? Math.round((bar.height - height) / 2)
-                                : 22 - rowH / 2  // the row stays at y 5-39, however tall the island grows
+                                : root.barInset + (root.barStrip - rowH) / 2  // the row stays at y 5-39, however tall the island grows
 
                 // ── how wide the row may be on a top bar (2026-11-03) ───────
                 // A long track title ("The ULTIMATE iPhone Setup Tutorial -
@@ -4014,9 +4042,9 @@ Scope {
                 // and one app icon plus its "+" — never by its current width,
                 // which depends on this and would make a loop.
                 readonly property real leftFloor: !leftIsland.shown ? 0
-                    : 5 + 14 + tasksBox.lenOf(setLbl) + tasksBox.lenOf(wsRow)
+                    : root.barInset + 14 + tasksBox.lenOf(setLbl) + tasksBox.lenOf(wsRow)
                       + (tasksBox.visible ? Math.min(tasksBox.fullLen, tasksBox.pitch - tasks.spacing + tasksBox.pads + tasksBox.plusLen) : 0)
-                readonly property real rightLen: rightIsland.shown ? 5 + rightIsland.width : 0
+                readonly property real rightLen: rightIsland.shown ? root.barInset + rightIsland.width : 0
                 readonly property real rowRoom: 2 * (bar.width / 2 - Math.max(leftFloor, rightLen) - 10)
 
                 // ── jarvis: the island grows down to show what it did ───────
@@ -4393,11 +4421,12 @@ Scope {
                 // 2026-11-04, from a screenshot of a bare checklist and "~":
                 // "It only shows if there are tasks"). A finished task still
                 // in the list does not count; SUPER+SHIFT+T is the way in
-                // when there is no button.
+                // when there is no button, whether that is for want of tasks
+                // or because Settings -> Bar -> Modules has it off (2026-12-15).
                 BarLabel {
                     id: todoLbl
                     readonly property int openTasks: TodoState.items.filter(x => !x.done).length
-                    visible: openTasks > 0
+                    visible: openTasks > 0 && root.modOn("tasks")
                     baseColor: TodoState.open ? root.col9 : root.col7
                     // " ~" before the clock on a top bar, the reminder chip's
                     // separator in this same island.
@@ -4466,7 +4495,7 @@ Scope {
                     // status-icons from your config: playing=\uf04c paused=\uf04b stopped=\uf04d
                     property string statusIcon: st === MprisPlaybackState.Playing ? "\uf04c"
                                               : st === MprisPlaybackState.Paused  ? "\uf04b" : "\uf04d"
-                    property string title: player ? (player.trackTitle || "") : ""
+                    property string title: player ? MusicState.oneLine(player.trackTitle) : ""   // one line, always: see oneLine
                     // ── a title that gives way (2026-11-03) ─────────────────
                     // On a top bar the label is three pieces drawn by mRow
                     // below — "[ \uf001  <status>", " | <title>", " ]" — and the
@@ -4730,8 +4759,8 @@ Scope {
                 id: rightIsland
                 // The far end of the bar: the right of a top bar, the bottom
                 // of a side one.
-                x: root.barPos === "right" || !root.barVert ? bar.width - 5 - width : 5
-                y: root.barVert ? bar.height - 5 - height : 22 - rowH / 2
+                x: root.barPos === "right" || !root.barVert ? bar.width - root.barInset - width : root.barInset
+                y: root.barVert ? bar.height - root.barInset - height : root.barInset + (root.barStrip - rowH) / 2
 
                 //=== voxtype : voice-to-text ==================================
                 // Recording indicator, sitting left of the bluetooth glyph.

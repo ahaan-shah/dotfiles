@@ -103,6 +103,8 @@ nwg-displays
 obs-studio
 obsidian
 obsidian-icon-theme
+ollama-cuda
+opencode
 otf-codenewroman-nerd
 otf-font-awesome
 otf-monaspace-nerd
@@ -122,6 +124,7 @@ r
 ripgrep
 rsync
 signal-desktop
+smartmontools
 snapshot
 socat
 sof-firmware

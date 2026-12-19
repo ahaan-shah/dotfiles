@@ -30,6 +30,13 @@ Singleton {
     // An MprisPlayer, or null. Set by the bar.
     property var player: null
 
+    // A player's title or artist as ONE line. Chromium hands over whatever the
+    // page calls itself: a video on X carries the whole post, newlines and
+    // all (2026-12-18, nine lines of it). Text does not elide across a hard
+    // line break, so in the island it ran off both sides and over the cover,
+    // and in the bar mTitle was nine lines tall and showed one from the middle.
+    function oneLine(s) { return (s || "").replace(/\s+/g, " ").trim() }
+
     // Size of the part of the island under its clock row. Fixed: a cover and
     // a column of controls do not change shape with the track.
     readonly property real targetWidth: 560

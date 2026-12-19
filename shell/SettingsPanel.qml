@@ -502,10 +502,13 @@ Rectangle {
                     } else if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) {
                         panel.activate(panel.sel); event.accepted = true
                     } else if (event.key === Qt.Key_Escape) {
-                        // Closes outright, at any depth. Left already walks back
-                        // up, so Escape doing it too meant getting out of a
-                        // nested page took as many presses as it took to get in.
-                        panel.requestClose(); event.accepted = true
+                        // One step back; closes only from the top page
+                        // (2026-12-19). It used to close at any depth, leaving
+                        // no way back from a page whose rows all take Left for
+                        // their value (Monitors) but an unadvertised
+                        // Backspace. Ahaan: "I can spam that button if im
+                        // nested in a couple levels, thats fine".
+                        panel.back(); event.accepted = true
                     } else if (event.key === Qt.Key_Left && searchInput.cursorPosition === 0) {
                         if (!panel.cycle(panel.sel, -1)) panel.back()
                         event.accepted = true
@@ -1174,16 +1177,13 @@ Rectangle {
                                             panel.commitValue(row.modelData.id, typed)
                                             event.accepted = true
                                         } else if (event.key === Qt.Key_Escape) {
-                                            // Escape closes the whole thing, here as
-                                            // everywhere else in finder. It used to
-                                            // only back out of the box, which made
-                                            // this the one place in the launcher
-                                            // where Escape did not do what Escape
-                                            // does. Nothing is lost: an edit is not
-                                            // applied until Enter, so leaving IS the
-                                            // cancel.
+                                            // One step back, as everywhere in
+                                            // this panel: out of the box. An edit
+                                            // is not applied until Enter, so
+                                            // leaving IS the cancel.
+                                            valueInput.text = Qt.binding(() => row.modelData.value || "")
                                             panel.editingKey = ""
-                                            panel.requestClose()
+                                            panel.focusInput()
                                             event.accepted = true
                                         }
                                     }
@@ -1539,7 +1539,7 @@ Rectangle {
         //
         //   ↑ ↓          move
         //   ↵            select, or enter a page
-        //   Esc          close, at any depth
+        //   Esc          back one page; close from the top one
         //   ←            back one page, but only with the caret at position 0
         //   Backspace    back one page, but only with the field empty
         //   →            enter a page, but only with the caret at the end

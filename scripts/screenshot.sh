@@ -47,12 +47,60 @@ FILE="$(date +'%Y-%m-%d-%H%M%S')_hyprshot.png"
 case "${1:-region}" in
     region) MODE=(-m region)           ;;
     output) MODE=(-m active -m output) ;;
-    window) MODE=(-m window)           ;;
+    window) MODE=()                    ;;  # not hyprshot; see pick_window
     *) printf 'usage: %s {region|output|window}\n' "${0##*/}" >&2; exit 2 ;;
 esac
 
-# `|| true` because that exit status means nothing -- see above.
-hyprshot -s "${MODE[@]}" -o "$DIR" -f "$FILE" || true
+# ── Window mode does not go through hyprshot (2026-12-17) ─────────────────
+# ALT+Print stopped offering any window.  hyprshot 1.3.0 filters clients with
+# `.workspace.id | contains(<active id>)`, and Hyprland 0.57 no longer gives a
+# SPECIAL workspace an `id` at all (only address, type and name).  jq aborts on
+# the first such client -- "null (null) and number (4) cannot have their
+# containment checked" -- so one window parked in special:magic, on screen or
+# not, emptied the whole list and slurp came up with nothing to click.
+#
+# So the boxes are built here, matched on workspace NAME, which every kind of
+# workspace has.  A monitor showing a special workspace offers only that one's
+# windows: they cover the ones underneath, and slurp cannot tell them apart.
+#
+# Each box is clipped to its monitor in LOGICAL pixels.  The scrolling layout
+# keeps columns past the screen's edge (x=1443 on a 1440-wide screen, seen
+# while fixing this), and those have nothing on screen to capture.
+pick_window() {
+    local boxes
+    boxes="$(jq -rn --argjson mons "$(hyprctl -j monitors)" \
+                    --argjson clients "$(hyprctl -j clients)" '
+        $mons[] as $m
+        | (if ($m.specialWorkspace.name // "") != "" then $m.specialWorkspace.name
+           else $m.activeWorkspace.name end) as $ws
+        | (if $m.transform % 2 == 0 then [$m.width, $m.height]
+           else [$m.height, $m.width] end | map(. / $m.scale | round)) as [$mw, $mh]
+        | $clients[]
+        | select(.mapped and (.hidden | not)
+                 and .monitor == $m.id and .workspace.name == $ws)
+        | ([.at[0], $m.x] | max) as $x
+        | ([.at[1], $m.y] | max) as $y
+        | (([.at[0] + .size[0], $m.x + $mw] | min) - $x) as $w
+        | (([.at[1] + .size[1], $m.y + $mh] | min) - $y) as $h
+        | select($w > 0 and $h > 0)
+        | "\($x),\($y) \($w)x\($h)"')"
+    # Nothing to pick: do not put up a selector that cannot select.
+    [ -n "$boxes" ] || return 1
+    slurp -r <<< "$boxes"
+}
+
+if [ "${1:-region}" = window ]; then
+    # Escape in slurp, or an empty workspace: nothing to save, nothing to say.
+    GEOM="$(pick_window)" && [ -n "$GEOM" ] || exit 0
+    mkdir -p "$DIR"
+    # wl-copy stays behind to serve the clipboard, so it gets no inherited
+    # stdout/stderr to hold open (the SIGPIPE rule).
+    grim -g "$GEOM" "$DIR/$FILE" &&
+        wl-copy --type image/png < "$DIR/$FILE" >/dev/null 2>&1
+else
+    # `|| true` because that exit status means nothing -- see above.
+    hyprshot -s "${MODE[@]}" -o "$DIR" -f "$FILE" || true
+fi
 
 # True only once the whole PNG is on disk.  The IEND chunk is written last and
 # is always the final 12 bytes (length 0, "IEND", CRC), so finding 49 45 4e 44

@@ -217,7 +217,7 @@ Scope {
                     Text {
                         width: parent.width
                         horizontalAlignment: Text.AlignHCenter
-                        text: area.p ? (area.p.trackTitle || "") : ""
+                        text: area.p ? MusicState.oneLine(area.p.trackTitle) : ""
                         color: Theme.text; font.family: Theme.font
                         font.pixelSize: Theme.fsInput + 2; font.bold: true
                         elide: Text.ElideRight
@@ -225,7 +225,7 @@ Scope {
                     Text {
                         width: parent.width
                         horizontalAlignment: Text.AlignHCenter
-                        text: area.p ? (area.p.trackArtist || "") : ""
+                        text: area.p ? MusicState.oneLine(area.p.trackArtist) : ""
                         color: Theme.dim; font.family: Theme.font; font.pixelSize: Theme.fsRow
                         elide: Text.ElideRight
                     }

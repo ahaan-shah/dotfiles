@@ -95,7 +95,7 @@ WIN_ANIM_ENABLED	Animations	Every window and workspace animation at once	bool	an
 WIN_ANIM_SPEED	Overall speed	Scales every animation below at once — higher is slower	float		×	0.2	5	0.1	1	Animations
 WIN_ANIM_OPEN_MS	Window open	A window popping in as it opens	int		ms	50	3000	50	300	Animations
 WIN_ANIM_CLOSE_MS	Window close	A window shrinking away as it closes	int		ms	50	3000	50	300	Animations
-WIN_ANIM_MOVE_MS	Window move	The scrolling strip sliding to a column, and tiled windows rearranging	int		ms	50	3000	50	300	Animations
+WIN_ANIM_MOVE_MS	Window move	The scrolling strip sliding to a column, and tiled windows rearranging	int		ms	50	3000	50	350	Animations
 WIN_ANIM_FADE_MS	Fade	Windows and panels fading in and out	int		ms	50	3000	50	200	Animations
 WIN_ANIM_WORKSPACE_MS	Workspace switch	Sliding from one workspace to the next	int		ms	50	3000	50	200	Animations
 WIN_ANIM_SPECIAL_IN_MS	Special workspace in	The special workspace sliding down into view	int		ms	50	3000	50	600	Animations

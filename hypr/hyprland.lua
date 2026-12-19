@@ -594,8 +594,12 @@ hl.permission("/usr/(bin|local/bin)/hyprpm", "plugin", "allow")
 hl.curve("linear", { type = "bezier", points = { {0, 0}, {1, 1} } })
 hl.curve("swirl",  { type = "bezier", points = { {0.02, 1}, {0.2, 1.2} } })
 -- Ease-out with no overshoot: both control points stop at y = 1. For
--- windowsMove, below.
-hl.curve("glide",  { type = "bezier", points = { {0.22, 1}, {0.36, 1} } })
+-- windowsMove, below. Was (0.22, 1)/(0.36, 1) until 2026-12-14: that front
+-- end is so steep the strip covered ~90% of the slide in the first quarter
+-- of the time, so a column snapped in rather than slid (Ahaan: "it slides
+-- in so fast"). (0.33, 1)/(0.68, 1) is easeOutCubic: same no-bounce finish,
+-- the distance spread over the whole length.
+hl.curve("glide",  { type = "bezier", points = { {0.33, 1}, {0.68, 1} } })
 
 -- animation = NAME, ONOFF, SPEED, CURVE[, STYLE]  →  hl.animation({...})
 -- A style like "popin 0%" goes in the `style` field.
@@ -627,8 +631,10 @@ hl.animation({ leaf = "windowsOut",         enabled = true, speed = spd("WIN_ANI
 -- overshoots to y = 1.2, so the strip slid past the column and came back
 -- (Ahaan, 2026-11-11 screencast: "comes in a bit and then moves out
 -- again"). glide never passes 1. 500 ms was tried and Ahaan asked for 300
--- back the same day; the curve is what fixed the bounce.
-hl.animation({ leaf = "windowsMove",        enabled = true, speed = spd("WIN_ANIM_MOVE_MS", 300),  bezier = "glide" })
+-- back the same day; the curve is what fixed the bounce. 2026-12-14: 350 ms
+-- with the softer glide above, after Ahaan found focus slides too fast
+-- (450 was tried first: "too slow").
+hl.animation({ leaf = "windowsMove",        enabled = true, speed = spd("WIN_ANIM_MOVE_MS", 350),  bezier = "glide" })
 hl.animation({ leaf = "fade",               enabled = true, speed = spd("WIN_ANIM_FADE_MS", 200),  bezier = "linear" })
 hl.animation({ leaf = "workspaces",         enabled = true, speed = spd("WIN_ANIM_WORKSPACE_MS", 200), bezier = "linear" })
 hl.animation({ leaf = "specialWorkspaceIn", enabled = true, speed = spd("WIN_ANIM_SPECIAL_IN_MS", 600),  bezier = "swirl",  style = "slidefadevert -50%" })
@@ -856,6 +862,47 @@ hl.bind("SUPER + X", hl.dsp.window.move({ workspace = "special:magic", follow = 
 hl.bind(mainMod .. " + mouse_down", hl.dsp.focus({ workspace = "e+1" }))
 -- desc: Previous workspace
 hl.bind(mainMod .. " + mouse_up",   hl.dsp.focus({ workspace = "e-1" }))
+
+-- SUPER+Tab walks 1..(highest occupied + 1), empty ones included, wrapping
+-- at both ends: every workspace in use, the gaps between them, and one fresh
+-- one past the end. History, all 2026-12-11: first "e+1"/"e-1" (occupied
+-- only) — Ahaan: "not just active then cuz alt tab does almost the same
+-- job"; then all of 1..10; then this ("1-highest active+1").
+-- Plain "+1" never wraps (it walks on to 11, 12, ...), hence the function.
+--
+-- Probed live via hyprctl eval: hl.get_active_workspace() and each entry of
+-- hl.get_workspaces() are userdata with .id and .windows (matching
+-- `hyprctl workspaces -j`); pairs() on them errors. The top counts only
+-- workspaces WITH windows: an empty workspace you are standing on still
+-- exists, so counting it would push the top up one per press, forever.
+-- Specials have negative ids and are skipped. Capped at 10, the last
+-- workspace the number keys reach. Off-range (on a special, or on an id past
+-- the top) restarts at 1 going forward, at the top going back.
+local function cycleWorkspace(step)
+    local highest = 0
+    local okList, list = pcall(hl.get_workspaces)
+    if okList and type(list) == "table" then
+        for _, w in ipairs(list) do
+            local wid, n = tonumber(w.id) or 0, tonumber(w.windows) or 0
+            if wid >= 1 and n > 0 and wid > highest then highest = wid end
+        end
+    end
+    local top = math.min(highest + 1, 10)
+
+    local ok, ws = pcall(hl.get_active_workspace)
+    local id = ok and ws and tonumber(ws.id) or 0
+    local nextId
+    if id < 1 or id > top then
+        nextId = step > 0 and 1 or top
+    else
+        nextId = (id - 1 + step) % top + 1
+    end
+    hl.dispatch(hl.dsp.focus({ workspace = nextId }))
+end
+-- desc: Next workspace (1 to highest occupied + 1, wraps)
+hl.bind(mainMod .. " + Tab",         function() cycleWorkspace(1)  end)
+-- desc: Previous workspace (1 to highest occupied + 1, wraps)
+hl.bind(mainMod .. " + SHIFT + Tab", function() cycleWorkspace(-1) end)
 
 -- Macswitcher
 -- desc: Next window in the switcher
@@ -1333,13 +1380,18 @@ hl.window_rule({
 -- (5, 44); it was 1430 x 759 at (5, 46).)
 -- Proportional elsewhere, so on another panel it lands NEAR the zoomed box,
 -- not exactly on it — the bar's zone and the gaps don't scale with the screen.
+--
+-- The compact bar (ui.conf BAR_STYLE, 2026-12-15) reserves 34, not 42, so its
+-- box is 1430 x 769 at (5, 36): 810*0.94939 = 769.006, 810*0.044445 = 36.0005.
+-- ui-prefs.sh reloads the compositor on a style change so this is re-read.
+local barCompact = ui.BAR_STYLE == "compact"
 hl.window_rule({
     name   = "opentern-float",
     -- The dev build too (app id "opentern-dev", ~/.local/bin/opentern-dev;
     -- Ahaan, 2026-12-07: "add dev to the super d rule too").
     match  = { class = "^(opentern|opentern-dev)$" },
-    size   = {"(monitor_w*0.99306)", "(monitor_h*0.93951)"},
-    move   = {"(monitor_w*0.003472)", "(monitor_h*0.054321)"},
+    size   = {"(monitor_w*0.99306)", barCompact and "(monitor_h*0.94939)" or "(monitor_h*0.93951)"},
+    move   = {"(monitor_w*0.003472)", barCompact and "(monitor_h*0.044445)" or "(monitor_h*0.054321)"},
 })
 
 -- Kitty-based tools

@@ -68,7 +68,8 @@ QtObject {
     // ignores, so un-hiding the last one would never arrive.
     property string barPosition: "top"
     property string barHidden: "none"
-    // "islands" (three pieces) or "full" (one strip, edge to edge), and
+    // "islands" (three pieces), "full" (one strip, floating 5 px in) or
+    // "compact" (2026-12-15: that strip flush with the screen's edge), and
     // "on" to hide the bar until the pointer reaches its edge.
     property string barStyle: "islands"
     property string barAutohide: "off"
@@ -107,6 +108,11 @@ QtObject {
     // ui.conf parks the bar where it always was rather than nowhere.
     readonly property string barEdge:
         (barPosition === "left" || barPosition === "right") ? barPosition : "top"
+    // The zone the bar reserves, per style. Here because Jarvis.qml centres
+    // its pill by it too; Bar.qml's `zone` has the history of the 42. Both
+    // leave 3 px under the strip: 5 + 34 + 3, and 0 + 31 + 3. window-zoom.sh
+    // (BAR_ZONES) and ui-prefs.sh (BAR_STYLE) carry the same two numbers.
+    readonly property int barZone: barStyle === "compact" ? 34 : 42
     readonly property var barHiddenList:
         barHidden === "none" ? [] : barHidden.split(",").filter(s => s !== "")
 

@@ -115,7 +115,7 @@ Scope {
             Item { id: everywhere; anchors.fill: parent }
 
             // ── geometry ────────────────────────────────────────────────
-            readonly property real zone: 42   // Bar.qml's root.barZone
+            readonly property real zone: UiConfig.barZone
             readonly property real pillW: Theme.cardWidth
             readonly property real pillH: 26 + Theme.pad * 2
             // Centred in the screen less the bar's zone, on whichever edge

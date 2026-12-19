@@ -78,7 +78,8 @@ command -v jq      >/dev/null 2>&1 || die "jq unavailable"
 #   window-zoom.sh               zoom the focused window
 #   window-zoom.sh refit [EDGE]  re-zoom zoomed windows; with EDGE, first wait
 #                                (up to ~2 s) for the reserved inset to land on
-#                                that edge, since the bar re-anchors async
+#                                that edge, since the bar re-anchors async;
+#                                a third argument is the zone's px to wait for
 
 # Reads the focused monitor once: mx my mw mh, the bar's thickness Z and edge,
 # gap and border. Everything else is arithmetic on these.
@@ -137,13 +138,16 @@ place() {   # place <address|""> x y w h — "" is the focused window
 
 # Bar.qml's `zone`, the thickness the bar reserves when it reserves any. Only
 # refit needs it, to recognise boxes from a state other than the current one.
-BAR_ZONE="${BAR_ZONE:-42}"
+# Two of them since 2026-12-15: 42, and 34 for the compact bar (UiConfig.barZone).
+BAR_ZONES="${BAR_ZONES:-42 34}"
 
 if [ "${1:-}" = "refit" ]; then
-    want="${2:-}"
+    want="${2:-}"; wantz="${3:-}"
     for _ in $(seq 40); do
         read_monitor
-        [ -z "$want" ] || [ "$BAR_EDGE" = "$want" ] && break
+        if [ -z "$want" ] || [ "$BAR_EDGE" = "$want" ]; then
+            [ -z "$wantz" ] || [ "$Z" = "$wantz" ] && break
+        fi
         sleep 0.05
     done
     read -r x y w h < <(box_for "$BAR_EDGE")
@@ -168,18 +172,21 @@ if [ "${1:-}" = "refit" ]; then
     # --batch they land together; ordered by focusHistoryID, so if a frame
     # is drawn mid-batch the window on top is already done and the ones
     # changing are behind it.
+    boxes=("$(box_for none)")
+    for z in $BAR_ZONES; do
+        for e in top left right; do boxes+=("$(box_for "$e" "$z")"); done
+    done
     refit_pass() {
         local cmds=""
         while read -r a ox oy ow oh; do
             cur="$ox $oy $ow $oh"
             [ "$cur" = "$x $y $w $h" ] && continue
             # A zoomed window sits on the box of SOME bar state: any edge at
-            # the bar's zone (BAR_ZONE, Bar.qml's `zone`), or no zone at all.
+            # either of the bar's zones (BAR_ZONES), or no zone at all.
             # Not the zone reserved now — after Always hide goes on that is 0,
             # and the window is still on a 44 px box.
             hit=""
-            for b in "$(box_for none)" "$(box_for top "$BAR_ZONE")" \
-                     "$(box_for left "$BAR_ZONE")" "$(box_for right "$BAR_ZONE")"; do
+            for b in "${boxes[@]}"; do
                 near "$cur" "$b" && { hit=1; break; }
             done
             [ -n "$hit" ] || continue

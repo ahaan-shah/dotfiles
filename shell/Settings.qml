@@ -285,7 +285,7 @@ QtObject {
         "setup/shell": {
             title: "Shell", icon: "󰨇",
             rows: [
-                { id: "bar",      icon: "󰍜", title: "Bar",          kind: "menu", sub: "position, full length, auto-hide, modules" },
+                { id: "bar",      icon: "󰍜", title: "Bar",          kind: "menu", sub: "position, style, auto-hide, modules" },
                 { id: "dock",     icon: "󰣆", title: "Dock",         kind: "menu", sub: "auto-hide, position" },
                 { id: "switcher", icon: "󰕰", title: "App switcher", kind: "menu", sub: "which windows Alt+Tab lists" }
             ]
@@ -304,7 +304,13 @@ QtObject {
             title: "Bar", icon: "󰍜",
             rows: [
                 { id: "position", icon: "󰹑", title: "Position",    kind: "menu", sub: "top, left or right of the screen" },
-                { id: "full",     icon: "󰕭", title: "Full length", kind: "toggle" },
+                // One row for the three looks (2026-12-19). Full length and
+                // Compact were two switches, and Compact lit both; Ahaan:
+                // "put this into one thing as islands, full, compact so its
+                // straigthforward".
+                { id: "style",    icon: "󰕭", title: "Style",       kind: "cycle",
+                  options: ["islands", "full", "compact"],
+                  labels:  ["Islands", "Full", "Compact"] },
                 { id: "autohide", icon: "󰈉", title: "Always hide", kind: "toggle" },
                 { id: "modules",  icon: "󰕰", title: "Modules",     kind: "menu", sub: "which modules the bar carries" }
             ]
@@ -323,8 +329,10 @@ QtObject {
         // the top bar's exact order, left to right (top to bottom on a side
         // bar). Not listed, at Ahaan's call: voice typing and screen
         // recording, which only ever appear while they are happening, and
-        // EVE's orb, the reminder chip and Tasks — those are always on. Each icon is the glyph the bar
-        // itself draws for that module (Bar.qml: root.g, or the literal);
+        // EVE's orb and the reminder chip — those are always on. Tasks was
+        // in that list until 2026-12-15, when Ahaan asked for its switch; on,
+        // it still shows only while a task is open. Each icon is the glyph the
+        // bar itself draws for that module (Bar.qml: root.g, or the literal);
         // the first cut had Tasks wearing the Gita's book.
         "setup/shell/bar/modules": {
             title: "Modules", icon: "󰕰",
@@ -332,6 +340,7 @@ QtObject {
                 { id: "settings",   icon: "󰣇", title: "Settings button",  kind: "check", island: "left" },
                 { id: "workspaces", icon: "󰽿", title: "Workspaces",       kind: "check", island: "left" },
                 { id: "apps",       icon: "󰖯", title: "Apps",             kind: "check", island: "left" },
+                { id: "tasks",      icon: "", title: "Tasks",            kind: "check", island: "centre" },
                 { id: "clock",      icon: "󰥔", title: "Clock",            kind: "check", island: "centre" },
                 { id: "media",      icon: "", title: "Media",            kind: "check", island: "centre" },
                 { id: "volume",     icon: "", title: "Volume",           kind: "check", island: "right" },
@@ -1083,16 +1092,14 @@ QtObject {
         if (key === "setup/shell/bar" && r.id === "position")
             return { id: r.id, icon: r.icon, title: r.title, kind: r.kind, sub: r.sub,
                      trail: UiConfig.barEdge.charAt(0).toUpperCase() + UiConfig.barEdge.substring(1) }
-        // The two look/behaviour switches (2026-10-31, Ahaan: "a toggle for
-        // bar to be in pieces like this or full length along with auto hide
-        // like dock has"). Bare switches: trail words ("islands", "always
-        // shown") were tried and removed at his call, as was the Modules
-        // row's "all shown" count and each module's island name.
-        if (key === "setup/shell/bar" && r.id === "full") {
-            const on = UiConfig.barStyle === "full"
-            return { id: r.id, icon: r.icon, title: r.title, kind: r.kind, sub: r.sub || "",
-                     active: on, pending: false }
-        }
+        // The look and the behaviour (2026-10-31, Ahaan: "a toggle for bar to
+        // be in pieces like this or full length along with auto hide like
+        // dock has"). No trail words on the switch and no "all shown" count or
+        // island names on Modules: tried and removed at his call. Anything
+        // but "full" or "compact" draws islands, so it reads as that here.
+        if (key === "setup/shell/bar" && r.id === "style")
+            return Object.assign({}, r, { value: ["full", "compact"].indexOf(UiConfig.barStyle) >= 0
+                                                 ? UiConfig.barStyle : "islands" })
         if (key === "setup/shell/bar" && r.id === "autohide") {
             const on = UiConfig.barAutohide === "on"
             return { id: r.id, icon: r.icon, title: r.title, kind: r.kind, sub: r.sub || "",
@@ -2075,6 +2082,7 @@ QtObject {
         const i = Math.max(0, opts.indexOf(row.value))
         const next = opts[(i + dir + opts.length) % opts.length]
         if (key === "setup/notifications" && row.id === "duration") NotifState.setPref("NOTIF_DURATION", next)
+        if (key === "setup/shell/bar" && row.id === "style") root.setDockPref("BAR_STYLE", next)
         if (key === "setup/shell/switcher" && row.id === "special") root.setDockPref("SWITCHER_SPECIAL", next)
         if (key === "setup/ai" && row.id === "keep") root.setDockPref("AI_KEEP_DAYS", next)
         // Also on a group sub-page (Window rules > Animations).
@@ -2113,10 +2121,6 @@ QtObject {
         }
         if (key === "setup/ai" && row.id === "enabled") {
             root.setDockPref("AI_ENABLED", row.active === true ? "off" : "on")
-            return
-        }
-        if (key === "setup/shell/bar" && row.id === "full") {
-            root.setDockPref("BAR_STYLE", row.active === true ? "islands" : "full")
             return
         }
         if (key === "setup/shell/bar" && row.id === "autohide") {

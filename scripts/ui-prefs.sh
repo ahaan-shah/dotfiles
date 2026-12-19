@@ -15,7 +15,8 @@
 #       BAR_POSITION     (top|left|right) — Settings -> Shell -> Bar
 #       BAR_HIDDEN       (none | comma list of module ids) — the bar's
 #                        Modules page; ids are the ones Bar.qml's modOn() reads
-#       BAR_STYLE        (islands|full) — three islands, or one full-length strip
+#       BAR_STYLE        (islands|full|compact) — three islands, one full-length
+#                        strip, or that strip flush with the screen's edge
 #       BAR_AUTOHIDE     (off|on) — on: hidden until the pointer reaches its edge,
 #                        reserving no space (the dock's "Always hide")
 #       AI_ENABLED       (on|off)  — Settings -> AI; off disables EVE entirely
@@ -639,7 +640,7 @@ case "$cmd" in
             SWITCHER_SPECIAL=*) die "bad value for $key: $val" ;;
             BAR_POSITION=top|BAR_POSITION=left|BAR_POSITION=right) ;;
             BAR_POSITION=*) die "bad value for $key: $val" ;;
-            BAR_STYLE=islands|BAR_STYLE=full) ;;
+            BAR_STYLE=islands|BAR_STYLE=full|BAR_STYLE=compact) ;;
             BAR_STYLE=*) die "bad value for $key: $val" ;;
             BAR_AUTOHIDE=on|BAR_AUTOHIDE=off) ;;
             BAR_AUTOHIDE=*) die "bad value for $key: $val" ;;
@@ -697,13 +698,22 @@ case "$cmd" in
             # Always hide reserves nothing, so then there is no bar edge: every
             # side gets the outer gap, and refit waits for the zone to go
             # ("none"). Either key can change which of the two applies.
-            BAR_POSITION|BAR_AUTOHIDE)
+            #
+            # BAR_STYLE since 2026-12-15: compact reserves 34 px, not 42
+            # (UiConfig.barZone). The edge is the same either way, so refit is
+            # told the zone to wait for as well.
+            BAR_POSITION|BAR_AUTOHIDE|BAR_STYLE)
                 here="$(dirname -- "${BASH_SOURCE[0]}")"
                 if [ "$(pref_get BAR_AUTOHIDE 2>/dev/null)" = on ]; then edge=none
                 else edge="$(pref_get BAR_POSITION 2>/dev/null)"; fi
                 case "$edge" in none|left|right) ;; *) edge=top ;; esac
+                # opentern's rule in hyprland.lua opens it on the SUPER+D box,
+                # which the style changes; rules are only read at parse time.
+                [ "$key" = BAR_STYLE ] && reload_hyprland
                 "$here/window-rules.sh" apply-gaps "$edge" >/dev/null 2>&1 || true
-                setsid "$here/window-zoom.sh" refit "$edge" </dev/null >/dev/null 2>&1 &
+                zone=42; [ "$(pref_get BAR_STYLE 2>/dev/null)" = compact ] && zone=34
+                [ "$edge" = none ] && zone=0
+                setsid "$here/window-zoom.sh" refit "$edge" "$zone" </dev/null >/dev/null 2>&1 &
                 ;;
             DEFAULT_EDITOR)   apply_editor "$val";   reload_hyprland; notify "Default editor" "$val" ;;
             DEFAULT_BROWSER)
