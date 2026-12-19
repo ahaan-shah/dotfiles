@@ -151,10 +151,25 @@ Item {
         inputFocusTimer.start()
     }
 
+    // Whether this layer holds the keyboard right now; Launcher.qml dismisses
+    // a menu that is up without it.
+    readonly property bool hasKeys: Window.active
+
     function close() {
         root.shown = false
         root.query = ""
         FileSearch.preview = null
+    }
+
+    // Closing from outside, with no key or click behind it. A prompt is
+    // cancelled first, the way Esc would, so polkit, EVE or a fingerprint scan
+    // is not left waiting on a box that has gone.
+    function dismiss() {
+        if (!root.shown) return
+        if (root.passwordMode) passwordPrompt.cancelled()
+        else if (root.fingerprintMode) fingerprintPrompt.abort()
+        else if (keyCapture.target !== "") keyCapture.cancelled()
+        root.close()
     }
 
     Timer {
