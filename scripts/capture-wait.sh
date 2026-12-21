@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # capture-wait.sh <command> [args...]
 #
-# Waits for the settings menu to actually be off the screen, then execs the
-# command.  Every capture tool the menu offers goes out through this.
+# Waits for the settings menu -- or the floating capture bar -- to actually be
+# off the screen, then execs the command.  Every capture tool either of them
+# offers goes out through this.
 #
 # ── The problem it exists for ────────────────────────────────────────────
 # Settings -> Tools offers five things — screenshot, screen recording, the
@@ -54,7 +55,11 @@ while [ "$i" -lt 60 ]; do
     # namespaces under per-monitor, per-level objects, so the jq path is three
     # levels of iteration to answer a yes/no question, and jq is one more
     # process per poll.
-    [ "$(hyprctl layers -j 2>/dev/null | grep -c '"namespace": "finder"')" -eq 0 ] && break
+    #
+    # Two namespaces: the settings menu ("finder") and, since 2026-12-21, the
+    # floating capture bar ("quickshell-capture", shell/CaptureBar.qml), which
+    # is the other surface that launches a capture and must not be in it.
+    [ "$(hyprctl layers -j 2>/dev/null | grep -cE '"namespace": "(finder|quickshell-capture)"')" -eq 0 ] && break
     sleep 0.025
     i=$((i + 1))
 done

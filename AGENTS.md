@@ -14,6 +14,12 @@ anything:
    lock screen, just the palettes, the Hyprland config without the shell, and so
    on. See [Path 2](#path-2--taking-parts-and-pieces).
 
+**For the whole desktop, read [`install/AGENTS.md`](install/AGENTS.md)
+first.** It walks a full install end to end: what to save before wiping a
+machine, the archinstall choices, running the installer (on a real terminal,
+not through your CLI), reading its log, repairs, installing over an existing
+desktop, and the checklist after the reboot. This file covers pieces in depth.
+
 If they are unsure, ask: *"Is this a fresh Arch install you want to turn into
 this desktop, or an existing setup you want to borrow pieces for?"* Path 1
 overwrites `~/.config` directories (with backups); Path 2 should never do that
@@ -46,7 +52,7 @@ without `/etc/arch-release`.
 | `lockscreen/` | `WlSessionLock` app, spawned per lock, not a daemon | `~/.config/lockscreen/` |
 | `jarvis/` | EVE, the assistant: Claude Code in a popup (`chat.py`, `broker.py`, `policy.py`) | `~/.config/jarvis/` |
 | `scripts/` | The glue every keybind and panel button shells out to; `palettes/` holds the 23 colour schemes; `ui.conf`, `window.conf`, `keybinds.conf` are user preferences | `~/.config/scripts/` |
-| `install/` | The installer: `bootstrap.sh` (the one line), `install.sh` (phases), `packages/*.txt` (manifests), `system/` (`/etc` files), `templates/` (pywal templates, small configs) | — |
+| `install/` | The installer: `bootstrap.sh` (the one line), `install.sh` (phases), `packages/*.txt` (manifests), `system/` (`/etc` files), `templates/` (pywal templates, small configs), `AGENTS.md` (a full install, step by step, for an agent) | — |
 | `kitty/ cava/ btop/ fastfetch/ nvim/ gtk-*/ starship/ …` | Ordinary app configs, independent of everything else | `~/.config/<name>/` |
 | `shellrc/` | `.zshrc`, `.bashrc`, `.vimrc` | `~/` |
 | `webapps/` | `chromium --app=` launchers and their icons | `~/.local/share/applications/`, `~/.local/share/icons/webapps/` |

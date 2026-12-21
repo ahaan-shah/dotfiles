@@ -58,4 +58,6 @@ ShellRoot {
     Notes {}
     // Settings → System → About: the machine as a sigil. Built only while open.
     About {}
+    // Settings → Tools → Capture: the floating screenshot / recording bar.
+    CaptureBar {}
 }

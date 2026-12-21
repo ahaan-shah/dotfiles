@@ -1141,12 +1141,15 @@ hl.bind("Print",       hl.dsp.exec_cmd("~/.config/scripts/screenshot.sh output")
 -- clickable for the same reason, and Settings -> Tools -> Capture turns its
 -- Screenrecord row into "Stop recording". Three brakes, one accelerator.
 --
--- Bare SUPER+Print takes the defaults: the focused monitor, no audio. The
--- target and the soundtrack are chosen from Settings -> Tools -> Capture ->
--- Screenrecord, which is the only place those nine combinations exist -- they
--- are not worth nine keybinds.
--- desc: Starts or stops a screen recording
-hl.bind("SUPER + Print", hl.dsp.exec_cmd("~/.config/scripts/screenrecord.sh toggle"))
+-- Since 2026-12-21 (Ahaan: "make my super print key which starts a recording
+-- open that bar now") the accelerator half opens the floating capture bar
+-- (shell/CaptureBar.qml) instead of starting a take on the defaults, so the
+-- target, soundtrack, mic and webcam are chosen every time. Mid-take the same
+-- key brings the bar back on its Stop button (Ahaan's call), and the stop
+-- trims the take back to the moment the bar appeared, so it is not filmed.
+-- The bar's red dot stays the one-click stop.
+-- desc: Opens the capture bar (mid-recording: its Stop button)
+hl.bind("SUPER + Print", hl.dsp.exec_cmd("qs -p ~/.config/shell ipc call capture record"))
 
 -- OCR (scripts/ocr-region.sh). Same region gesture as F11 above, but the text
 -- inside the box lands on the clipboard instead of a PNG landing in Pictures —

@@ -4933,8 +4933,13 @@ Scope {
                     property int startedAt: 0
                     property int elapsed: 0
                     function tick() {
+                        // Paused (the capture bar's pause, 2026-12-21): the
+                        // clock stops at the pause. screenrecord.sh slides
+                        // started-at forward on resume, so it picks up from
+                        // there rather than jumping.
+                        const end = srec.pausedAt > 0 ? srec.pausedAt : Math.floor(Date.now() / 1000)
                         srec.elapsed = srec.startedAt > 0
-                            ? Math.max(0, Math.floor(Date.now() / 1000) - srec.startedAt) : 0
+                            ? Math.max(0, end - srec.startedAt) : 0
                     }
                     Timer {
                         running: srec.active
@@ -4959,8 +4964,12 @@ Scope {
                     // "something is happening RIGHT NOW", which is the one
                     // thing this has to say.
                     property real pulse: 1
+                    // Held solid and dim while paused: nothing is happening
+                    // right now, which is exactly what the pulse would claim.
+                    property int pausedAt: 0
+                    onPausedAtChanged: { srec.pulse = srec.pausedAt > 0 ? 0.45 : 1; srec.tick() }
                     SequentialAnimation on pulse {
-                        running: srec.active
+                        running: srec.active && srec.pausedAt === 0
                         loops: Animation.Infinite
                         NumberAnimation { from: 1;    to: 0.35; duration: 700; easing.type: Easing.InOutSine }
                         NumberAnimation { from: 0.35; to: 1;    duration: 700; easing.type: Easing.InOutSine }
@@ -5098,6 +5107,17 @@ Scope {
                             srec.startedAt = parseInt((srecStartFile.text() || "0").trim(), 10) || 0
                             srec.tick()
                         }
+                    }
+
+                    // Empty while the take runs, the pause's epoch while
+                    // paused (scripts/screenrecord.sh, PAUSE_FILE).
+                    FileView {
+                        path: root.runtimeDir + "/screenrecord.paused-at"
+                        watchChanges: true
+                        printErrors: false
+                        onFileChanged: reload()
+                        onLoadFailed: srec.pausedAt = 0
+                        onLoaded: srec.pausedAt = parseInt((text() || "0").trim(), 10) || 0
                     }
                 }
 

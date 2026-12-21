@@ -51,6 +51,14 @@ setsid timeout 5 sudo -n /usr/local/bin/hyprahaan-usb-lock lock </dev/null >/dev
 
 running && exit 0
 
+# A NEW lock (an existing one exited above): a screen recording running now
+# is stopped and thrown away (Ahaan, 2026-12-21: "if screen locks while
+# recording, stop and discard"). Not when this lock is the one sleep raises —
+# screenrecord.sh on-lock checks the marker its on-sleep left, and the sleep
+# path saves the take instead. Detached, and without fd 9 (the flock above),
+# so it neither delays the lock nor holds the launch lock.
+setsid "$HOME/.config/scripts/screenrecord.sh" on-lock </dev/null >/dev/null 2>&1 9>&- &
+
 # Detached with fds on /dev/null. This is what stops the lockscreen dying
 # mid-session: hypridle spawns commands via CProcess with pipes, and a child
 # that inherits one is killed by SIGPIPE as soon as the read end closes. That

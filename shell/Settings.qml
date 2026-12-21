@@ -151,8 +151,13 @@ QtObject {
         "tools": {
             title: "Tools", icon: "󱁤",
             rows: [
-                { id: "capture",     icon: "󰄀", title: "Capture",       kind: "menu",
-                  sub: "screenshot, screen recording" },
+                // An action since 2026-12-21: it opens the floating capture
+                // bar (CaptureBar.qml) instead of three levels of pages —
+                // Ahaan: "instead of the nested capture tools it just opens
+                // this". No `sub`: an action row draws it (Ahaan: "remove
+                // that subtext"), unlike a menu row, so it is gone, and search
+                // finds the row by its title.
+                { id: "capture",     icon: "󰄀", title: "Capture",       kind: "action" },
                 { id: "colorpicker", icon: "󰈋", title: "Colour picker", kind: "action" },
                 { id: "ocr",         icon: "󰗊", title: "OCR scan",      kind: "action" },
                 { id: "voice",       icon: "󰍬", title: "Voice typing",  kind: "menu",
@@ -194,78 +199,12 @@ QtObject {
             ]
         },
 
-        "tools/capture": {
-            title: "Capture", icon: "󰄀",
-            rows: [
-                { id: "screenshot",  icon: "󰹑", title: "Screenshot",   kind: "menu",
-                  sub: "portion of screen, window, full screen" },
-                // _decorate rewrites this row into a "Stop recording" ACTION
-                // while a recording is running. A menu row that descended into
-                // the target picker mid-recording would be offering a choice
-                // that cannot be taken — gsr is already running and the only
-                // thing left to do with it is stop it.
-                { id: "screenrecord", icon: "󰕧", title: "Screenrecord", kind: "menu",
-                  sub: "full screen, portion of screen, window" }
-            ]
-        },
-
-        "tools/capture/screenshot": {
-            title: "Screenshot", icon: "󰹑",
-            rows: [
-                { id: "region",     icon: "󰩭", title: "Portion of screen", kind: "action" },
-                { id: "window",     icon: "󰖯", title: "Window",            kind: "action" },
-                { id: "fullscreen", icon: "󰍹", title: "Full screen",       kind: "action" }
-            ]
-        },
-
-        // Target first, soundtrack second, because the target is the choice you
-        // always have to make and the soundtrack is usually the same one twice
-        // running. Nine leaves rather than one page with two independent
-        // controls: this menu has no widget for "pick one of these AND one of
-        // those", and inventing one for a page reached twice a week is worse
-        // than two taps.
-        "tools/capture/screenrecord": {
-            title: "Screenrecord", icon: "󰕧",
-            rows: [
-                { id: "full",   icon: "󰍹", title: "Full screen",       kind: "menu", sub: "audio options" },
-                { id: "region", icon: "󰩭", title: "Portion of screen", kind: "menu", sub: "audio options" },
-                { id: "window", icon: "󰖯", title: "Window",            kind: "menu", sub: "audio options" }
-            ]
-        },
-
-        "tools/capture/screenrecord/full": {
-            title: "Full screen", icon: "󰍹",
-            rows: [
-                { id: "none",    icon: "󰕧", title: "Only video",            kind: "action" },
-                { id: "desktop", icon: "󰕾", title: "Video + audio",         kind: "action" },
-                { id: "both",    icon: "󰍬", title: "Video + audio + mic",   kind: "action" }
-            ]
-        },
-
-        "tools/capture/screenrecord/region": {
-            title: "Portion of screen", icon: "󰩭",
-            rows: [
-                { id: "none",    icon: "󰕧", title: "Only video",            kind: "action" },
-                { id: "desktop", icon: "󰕾", title: "Video + audio",         kind: "action" },
-                { id: "both",    icon: "󰍬", title: "Video + audio + mic",   kind: "action" }
-            ]
-        },
-
-        // The one with a caveat, and the row says so rather than the user
-        // finding out after the take: gsr's kms backend records a RECTANGLE,
-        // not a window, so a window that moves mid-recording leaves the frame.
-        // See select_window in scripts/screenrecord.sh.
-        "tools/capture/screenrecord/window": {
-            title: "Window", icon: "󰖯",
-            rows: [
-                { id: "none",    icon: "󰕧", title: "Only video",          kind: "action",
-                  trail: "fixed rectangle" },
-                { id: "desktop", icon: "󰕾", title: "Video + audio",       kind: "action",
-                  trail: "fixed rectangle" },
-                { id: "both",    icon: "󰍬", title: "Video + audio + mic", kind: "action",
-                  trail: "fixed rectangle" }
-            ]
-        },
+        // There were six "tools/capture/…" pages here (screenshot → target,
+        // screenrecord → target → soundtrack, nine leaves for the recorder).
+        // Replaced 2026-12-21 by the floating capture bar: Tools → Capture is
+        // an action now, and CaptureBar.qml / CaptureState.qml hold what the
+        // pages chose — target and every source picked independently, which
+        // these pages had no widget for.
 
         "setup": {
             title: "Setup", icon: "󰒓",
@@ -1015,9 +954,9 @@ QtObject {
     function _decorate(key, r) {
         // Mid-recording the only useful thing this row can do is stop, so it
         // stops being a door and becomes the button. kind goes menu -> action,
-        // which routes it to _action("tools/capture/screenrecord") below
-        // instead of descending into the target picker.
-        if (key === "tools/capture" && r.id === "screenrecord" && root.recording)
+        // which routes it to the "tools/capture" case below, which stops
+        // rather than opening the capture bar.
+        if (key === "tools" && r.id === "capture" && root.recording)
             return { id: r.id, icon: "󰝤", title: "Stop recording", kind: "action",
                      trail: "recording" }
 
@@ -2505,27 +2444,6 @@ QtObject {
             return true
         }
 
-        // The nine screenrecord leaves — three targets x three soundtracks —
-        // matched by PREFIX rather than written out as nine cases. The path
-        // segments ARE the script's two flags (full|region|window and
-        // none|desktop|both), which is why the page ids were chosen to spell
-        // them: the row a user pressed and the command that runs are the same
-        // two words, so the two cannot drift apart the way nine hand-written
-        // cases would.
-        //
-        // BEFORE the switch, not inside it. It was written inside the switch
-        // body but under no `case` label, which JavaScript accepts and never
-        // executes — every one of the nine rows silently did nothing, while the
-        // screenshot rows beside them (real `case` labels) worked, which is
-        // exactly what made it look like a screen-recording problem rather than
-        // a placement one. The system/power/ handler above is the model.
-        if (path.indexOf("tools/capture/screenrecord/") === 0) {
-            const seg = path.substring("tools/capture/screenrecord/".length).split("/")
-            if (seg.length === 2)
-                root._capture("screenrecord.sh", "start --target=" + seg[0] + " --audio=" + seg[1])
-            return true
-        }
-
         switch (path) {
         // hold = true for the ones that exit the moment they finish. pacman
         // prints what it did and pkg-install.sh then returns, which closes the
@@ -2576,14 +2494,13 @@ QtObject {
             break
         case "tools/ocr":         root._capture("ocr-region.sh", ""); break
 
-        case "tools/capture/screenshot/region":     root._capture("screenshot.sh", "region"); break
-        case "tools/capture/screenshot/window":     root._capture("screenshot.sh", "window"); break
-        case "tools/capture/screenshot/fullscreen": root._capture("screenshot.sh", "output"); break
-
-        // The decorated Stop row. No wait-for-menu wrapper: stopping draws
-        // nothing on screen, so there is nothing for the menu to be in front of.
-        case "tools/capture/screenrecord":
-            root._sh(root._q(root.scriptDir + "/screenrecord.sh") + " stop")
+        // The floating capture bar, or — mid-recording, when _decorate has
+        // made this row "Stop recording" — the stop. No wait-for-menu wrapper
+        // for either: the bar is its own layer and launches through
+        // capture-wait.sh itself, and stopping draws nothing on screen.
+        case "tools/capture":
+            if (root.recording) root._sh(root._q(root.scriptDir + "/screenrecord.sh") + " stop")
+            else CaptureState.open()
             break
 
         }
