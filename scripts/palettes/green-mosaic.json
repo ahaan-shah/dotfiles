@@ -1,0 +1,30 @@
+{
+  "name": "Green Mosaic",
+  "mode": "light",
+  "source": "github.com/erikrjohansson/omarchy-green-mosaic-theme @ e2a7df3be16b (MIT)",
+  "wallpaper": "None",
+  "alpha": "100",
+  "special": {
+    "background": "#f8f4eb",
+    "foreground": "#293c30",
+    "cursor": "#293c30"
+  },
+  "colors": {
+    "color0": "#f8f4eb",
+    "color1": "#293c30",
+    "color2": "#365b43",
+    "color3": "#62755e",
+    "color4": "#365b43",
+    "color5": "#293c30",
+    "color6": "#62755e",
+    "color7": "#365b43",
+    "color8": "#62755e",
+    "color9": "#365b43",
+    "color10": "#62755e",
+    "color11": "#62755e",
+    "color12": "#62755e",
+    "color13": "#365b43",
+    "color14": "#62755e",
+    "color15": "#293c30"
+  }
+}

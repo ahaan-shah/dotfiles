@@ -69,6 +69,39 @@ QtObject {
         return copy
     }
 
+    // ── the order windows were opened in, for the bar ──────────
+    // Ahaan: "Dont rearrange the appicons, let them be in order of opened".
+    // hyprctl's client list is NOT that order: raising a window moves it in
+    // the list, so the row reshuffled on every click. Hyprland reports no
+    // open time, so the bar keeps its own: each address gets the next number
+    // the first time it is seen, and the list is sorted by it. Windows that
+    // were already open when the shell started are numbered by pid, which is
+    // launch order for separate apps. A plain object mutated in place, so
+    // numbering a new window does not re-run the bindings that read it.
+    //
+    // Scrolling layout (Ahaan, 2026-11-13: "ordered based on the order i have
+    // them in the workspace"): there the strip IS the order, so tiled windows
+    // sort by position, left column to right and top to bottom within a
+    // column; floating windows follow, in open order. Scrolling the strip
+    // shifts every x equally, so the order does not move with it. Tiling and
+    // floating keep open order, which Ahaan likes there.
+    readonly property var _openSeq: ({ n: 0, of: {} })
+    function openOrder(list) {
+        const seq = root._openSeq
+        const fresh = list.filter(w => seq.of[(w.address || "").toLowerCase()] === undefined)
+                          .sort((a, b) => (a.pid || 0) - (b.pid || 0))
+        for (let i = 0; i < fresh.length; i++)
+            seq.of[(fresh[i].address || "").toLowerCase()] = ++seq.n
+        const opened = (a, b) => seq.of[(a.address || "").toLowerCase()]
+                               - seq.of[(b.address || "").toLowerCase()]
+        if (root.layout !== "scrolling") return list.slice().sort(opened)
+        return list.slice().sort((a, b) => {
+            if (!!a.floating !== !!b.floating) return a.floating ? 1 : -1
+            if (a.floating) return opened(a, b)
+            return (a.x - b.x) || (a.y - b.y) || opened(a, b)
+        })
+    }
+
     // Force an immediate poll instead of waiting up to a full interval. The
     // switcher calls this as it opens so its list is current at that moment.
     function refresh() {

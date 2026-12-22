@@ -50,7 +50,7 @@ Scope {
         color: "transparent"
         anchors { top: true; left: true; right: true; bottom: true }
         exclusionMode: ExclusionMode.Ignore
-        WlrLayershell.layer: WlrLayer.Top
+        WlrLayershell.layer: PanelLayer.layer
         WlrLayershell.namespace: "quickshell-notes"
         // OnDemand, never Exclusive (Todo.qml: Exclusive takes every click).
         WlrLayershell.keyboardFocus: NotesState.open ? WlrKeyboardFocus.OnDemand : WlrKeyboardFocus.None

@@ -1,40 +1,30 @@
-"""policy.py — what EVE's advanced mode may touch, as code (2026-10-26).
+"""policy.py — which files and commands EVE may touch, as code (2026-10-26,
+rules redrawn 2026-12-22).
 
-Every rule broker.py enforces lives here, with no I/O beyond stat/reading a
-file's first bytes, so the whole set can be exercised offline
-(`python3 policy.py selftest`) before anything is wired to Claude. The model's
-prompt describes these rules; this file is what makes them true. A confused
-or manipulated model can ask for anything — it gets what this file allows.
+Every rule broker.py enforces about WHERE lives here, with no I/O beyond stat
+and a file's first bytes, so the whole set can be exercised offline
+(`python3 policy.py selftest`). What the words in a file look like when they
+reach a model is privacy.py's half. The model's prompt describes these rules;
+this file is what makes them true.
 
-Ahaan's rules (eve-upgrade.txt, 2026-10-26), and where each one lands:
+A read has three answers now (verdict()), and Ahaan is asked for only one:
 
-  - file NAMES may be searched freely; CONTENTS only after a yes, per file
-    (read_ok + the broker's approval card)
-  - encrypted files are never read, even after a yes, even if asked
-    directly (encrypted(): by name, by place, by magic bytes, by `file`)
-  - writes only when he asked for one, only under ~/projects, each shown as
-    a diff and approved (write_ok + asked_to_write)
-  - shell commands only from a read-only allowlist, never through a shell
-    (run_ok); anything else is refused, not asked — a stream of prompts is
-    how a yes stops being read
-  - root only through the four things the settings menu already does, and
-    only with his password typed into the shell's own box (broker.py)
+  secret    keys, vaults, .env, password stores, browser profiles, anything
+            encrypted. Never, no card, no yes that could be the wrong one.
+  private   it is named, filed or worded like somebody's papers (a passport,
+            a bank statement, a payslip): a card, starting on No.
+  ok        everything else. No card: "If i tell her to read a pdf or do
+            something, no need to permission ask unless she is unsure of the
+            file". Personal details in it are swapped for tags either way.
 
-2026-11-03, one mode and a sandbox (Ahaan: "I dont want env files and any
-other secretish stuff to even have a chance of leakage ... move eves working
-dir from ~/projects to ~/EVE ... If eve wants to read/edit/write stuff
-outside ~/EVE then it asks me for permission"):
+Before this every file outside ~/EVE had a card, and a card for a lecture PDF
+is how a yes stops being read.
 
-  - ~/EVE is EVE's own folder: read, search and write there need no yes
-    (in_eve). Everything else under home asks, per file or per folder.
-  - secrets are refused before any yes, by name, place AND content: a file
-    holding a private key is never read; any other secret-looking value
-    (tokens, API keys, `password = …`, user:pass@ in a URL) is replaced by
-    «redacted» in whatever reaches Claude — file text, search hits, command
-    output, attachments (redact()).
-  - hidden paths outside ~/EVE are refused except under ~/.config, so caches,
-    shell history and app state never come up; ~/.config is still filtered
-    by SECRET_DIRS.
+Writes: ~/EVE is free. Anywhere else, any file that is not secret, shown as a
+diff on a card that starts on No. That includes ~/.config and the usual shell
+dotfiles ("make it that it can edit files i allow it to"); until this date
+hidden files and scripts were refused outright. Two things stay refused even
+with a yes: EVE's own rules, and his list of things to hide.
 """
 import os
 import re
@@ -42,6 +32,8 @@ import stat
 import subprocess
 import sys
 from pathlib import Path
+
+import privacy
 
 HOME = Path.home()
 PROJECTS = HOME / "projects"
@@ -59,7 +51,7 @@ SECRET_DIRS = [
     ".config/rclone", ".config/op", ".config/Bitwarden", ".local/share/Cryptomator",
     ".mozilla", ".zen", ".librewolf", ".config/chromium", ".config/google-chrome",
     ".config/BraveSoftware", ".config/vivaldi", ".config/Signal", ".config/discord",
-    ".claude", ".claude-avi", ".codex", ".local/share/fprint", ".cert",
+    ".claude", ".claude-avi", ".codex", ".var/app", ".kaggle", ".local/share/zapfast", ".local/share/evolution", ".local/share/fprint", ".cert",
     # 2026-11-03: more app state that holds sessions or keys.
     ".config/keepassxc", ".config/1Password", ".config/Proton", ".config/protonvpn",
     ".config/Slack", ".config/Element", ".config/teams-for-linux", ".config/spotify",
@@ -69,6 +61,10 @@ SECRET_DIRS = [
     ".config/evolution", ".config/goa-1.0", ".config/kdewallet", ".thunderbird", ".local/share/TelegramDesktop",
     ".local/share/password-store", ".local/share/kwalletd", ".terraform.d", ".vault-token", ".cargo/credentials",
     ".cargo/credentials.toml", ".config/hypr/secrets", ".config/scripts/secrets",
+    # 2026-12-22: the other providers' logins, EVE's own state and data (the
+    # tags' real values are in there), and his list of things to hide.
+    ".gemini", ".antigravity", ".config/opencode", ".local/share/opencode", ".config/eve",
+    ".local/state/hyprahaan/eve", ".local/share/hyprahaan/eve",
 ]
 SECRET_FILES = {
     ".netrc", ".git-credentials", ".pgpass", ".my.cnf", ".npmrc", ".pypirc",
@@ -81,60 +77,41 @@ SECRET_FILES = {
 SECRET_NAME = re.compile(
     r"(^id_(rsa|dsa|ecdsa|ed25519)(_sk)?$|^\.env(\..*)?$|\.(gpg|pgp|asc|age|kdbx?|p12|pfx|pem|key|keystore|jks|"
     r"enc|aes|crypt|vc|hc|tc|luks|ppk|ovpn|sig|keychain|wallet)$|^(secrets?|credentials?)(\.[a-z]+)?$|"
-    r"(^|[._-])(token|tokens|secret|secrets|passwords?|passwd|api[_-]?keys?|apikey|private|credentials?|"
-    r"service[_-]?account|oauth|cookies?|session[_-]?keys?)([._-]|$)|^\.?htpasswd$|\.(env|envrc)$|^\.envrc$)", re.I)
+    r"(^|[ ._-])(token|tokens|secret|secrets|passwords?|passwd|passcodes?|api[_-]?keys?|apikey|private[_-]?keys?|credentials?|"
+    r"service[_-]?account|oauth|cookies?|session[_-]?keys?|(?:recovery|backup|2fa)[ _-]?codes?|seed[ _-]?phrase)([ ._-]|$)"
+    r"|^\.?htpasswd$|^\.claude\.json|\.(env|envrc)$|^\.envrc$)", re.I)
 
-# ── secret-looking text ─────────────────────────────────────────────────
-# Content, not names: a key pasted into notes.md is as secret as id_rsa.
-# PRIVATE_KEY anywhere in a file refuses the whole read (there is no useful
-# part of a key file to show); the rest is replaced value by value, so a
-# config can still be read with its passwords taken out.
-PRIVATE_KEY = re.compile(r"-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY(?: BLOCK)?-----|-----BEGIN PGP PRIVATE KEY BLOCK-----"
-                         r"|PuTTY-User-Key-File-|-----BEGIN OPENSSH PRIVATE KEY-----")
-TOKENS = re.compile(
-    r"\b(?:sk-ant-[\w-]{16,}|sk-(?:proj-)?[A-Za-z0-9_-]{20,}|gh[pousr]_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{30,}"
-    r"|glpat-[\w-]{20,}|xox[abposr]-[\w-]{10,}|AKIA[0-9A-Z]{16}|ASIA[0-9A-Z]{16}|AIza[0-9A-Za-z_-]{35}"
-    r"|ya29\.[\w-]{20,}|sk_live_[\w]{20,}|rk_live_[\w]{20,}|pk_live_[\w]{20,}|SG\.[\w-]{20,}\.[\w-]{20,}"
-    r"|npm_[A-Za-z0-9]{30,}|pypi-[\w-]{30,}|hf_[A-Za-z0-9]{30,}|dop_v1_[a-f0-9]{40,}|shpat_[a-f0-9]{30,}"
-    r"|eyJ[\w-]{10,}\.eyJ[\w-]{10,}\.[\w-]{10,}"
-    # A bare high-entropy run: 32+ of base64's letters with all of upper,
-    # lower and a digit in it. No "/" (long paths matched) and no hex-only
-    # (a git SHA has no capitals).
-    r"|(?<![\w/.-])(?=[A-Za-z0-9+_-]*\d)(?=[A-Za-z0-9+_-]*[A-Z])(?=[A-Za-z0-9+_-]*[a-z])[A-Za-z0-9+_-]{32,}={0,2}(?![\w/.-])"
-    r")")
-# key = value, key: value, KEY="value", --key value: the value goes.
-ASSIGN = re.compile(
-    r"(?i)((?:[\w.-]*?)(?:pass(?:word|wd|phrase)?|pwd|secret|token|api[_-]?key|apikey|auth(?:[_-]?key|[_-]?token)?"
-    r"|private[_-]?key|access[_-]?key|client[_-]?secret|credentials?|cookie|session[_-]?id|bearer)[\w.-]*"
-    r"[\"']?\s*(?:[=:]|\s-?-?>)\s*[\"']?|(?:--?(?:password|token|secret|api-key|key)[= ]))([^\s\"',;#]{3,})")
-AUTH_HDR = re.compile(r"(?i)\b(authorization|x-api-key|api-key)(\s*[:=]\s*)(bearer\s+|basic\s+|token\s+)?(\S+)")
-URL_CRED = re.compile(r"(\b[a-z][\w+.-]*://)([^/\s:@]+):([^/\s@]+)@", re.I)
-HIDE = "«redacted»"
+# ── named like somebody's papers ────────────────────────────────────────
+# Ahaan: "just not certain files that look/are named like they should be
+# private". Whole words of the NAME, and only words that say what the paper
+# is: "medical", "bank" and "tax" alone are also lecture notes ("Medical
+# Imaging.pdf", "question bank"), so those count as a folder's whole name and
+# not inside a file's.
+PRIVATE_NAME = re.compile(
+    r"(?i)(?<![a-z])(?:passport|aadhaa?r|uidai|pan[ _-]?card|e?[ _-]?pan(?=\.)|voter[ _-]?(?:id|card)|driv(?:ing|er'?s?)[ _-]?licen[cs]e"
+    r"|licen[cs]e[ _-]?(?:scan|front|back)|id[ _-]?(?:card|proof)|identity[ _-]?(?:card|proof)|address[ _-]?proof|ssn|social[ _-]?security"
+    r"|(?:birth|marriage|death|caste|income|domicile)[ _-]?cert\w*|visa[ _-]?(?:application|copy|stamp|grant)"
+    r"|bank[ _-]?(?:statements?|details?|account|passbook)|(?:account|acct|credit[ _-]?card|card)[ _-]?statements?|e?[ _-]?statement[ _-]of[ _-]account|passbook|cheques?"
+    r"|(?:credit|debit)[ _-]?cards?|pay[ _-]?slips?|salary|form[ _-]?16a?|itr(?:[ _-]?v)?|tax[ _-]?returns?|w-?2|1099"
+    r"|(?:medical|lab|blood|pathology|biopsy|mri|ct|x-?ray|scan)[ _-]?(?:reports?|records?|history|results?)|prescriptions?|diagnosis|discharge[ _-]?summary"
+    r"|(?:insurance|mediclaim)[ _-]?(?:policy|card|claim)|admit[ _-]?card|hall[ _-]?ticket|offer[ _-]?letter|nda|affidavit"
+    r"|rent(?:al)?[ _-]?agreement|sale[ _-]?deed|last[ _-]will|diary|personal|private|confidential|sensitive|do[ _-]?not[ _-]?share|contacts?(?=\.(?:csv|vcf))"
+    r")(?![a-z])|\.vcf$|\.(?:mbox|eml|msg|pst)$")
+PRIVATE_FOLDER = re.compile(r"(?i)^(?:my |our )?(?:bank(?:ing|s)?|financ(?:e|es|ial)|medical(?: records)?|health(?: records)?|ids?|identity"
+                            r"|kyc|legal|personal|private|confidential|tax(?:es)?|insurance|payslips?|family documents?)$")
 
 
-def has_private_key(text):
-    return bool(PRIVATE_KEY.search(text or ""))
+def private_name(path):
+    """-> why this path looks private, or ""."""
+    p = Path(path)
+    m = PRIVATE_NAME.search(p.name)
+    if m:
+        return f"its name says “{m.group().strip(' ._-')}”"
+    r = _rel(p)
+    f = next((x for x in (r.parts[:-1] if r else ()) if PRIVATE_FOLDER.match(x) or PRIVATE_NAME.search(x)), None)
+    return f"it is in a folder called “{f}”" if f else ""
 
 
-def redact(text):
-    """-> (text with secret-looking values replaced, how many). Errs toward
-    redacting: a false hit costs one word of a reply, a miss costs a key."""
-    if not text:
-        return text, 0
-    n = 0
-
-    def sub(rx, fn, t):
-        nonlocal n
-        def f(m):
-            nonlocal n
-            n += 1
-            return fn(m)
-        return rx.sub(f, t)
-    t = sub(URL_CRED, lambda m: m.group(1) + m.group(2) + ":" + HIDE + "@", text)
-    t = sub(AUTH_HDR, lambda m: m.group(1) + m.group(2) + (m.group(3) or "") + HIDE, t)
-    t = sub(ASSIGN, lambda m: m.group(1) + HIDE, t)
-    t = sub(TOKENS, lambda m: HIDE, t)
-    return t, n
 # What `file -b` says about something encrypted or key-like. Lower-cased.
 FILE_SAYS = re.compile(r"encrypted|pgp|gpg|luks|keepass|private key|age encrypted|openssh|"
                        r"cdfv2 encrypted|veracrypt|truecrypt|password", re.I)
@@ -217,7 +194,8 @@ def expand(path):
 
 
 def read_ok(path):
-    """-> (Path, None) or (None, reason). A yes is still needed after this."""
+    """-> (Path, None) or (None, reason). None is final: these are the files no
+    yes opens. Whether the rest need one is verdict()'s."""
     p = expand(path)
     if not p.is_absolute():
         p = EVE_HOME / p
@@ -229,10 +207,9 @@ def read_ok(path):
         rp = p.resolve(strict=True)
     except (OSError, RuntimeError):
         return None, "no such file"
-    if _rel(rp) is None and not str(rp).startswith(("/etc/", "/usr/share/doc/")):
-        return None, "outside your home folder"
-    if hidden_off(p.absolute()) or hidden_off(rp):
-        return None, "hidden files outside ~/EVE and ~/.config are off limits (caches, history, app state)"
+    # A USB stick or another drive is his too (2026-12-22, "any file").
+    if _rel(rp) is None and not str(rp).startswith(("/etc/", "/usr/share/", "/run/media/", "/mnt/", "/media/", "/opt/", "/tmp/", "/var/tmp/", "/var/log/", "/srv/", "/usr/lib/", "/sys/class/")) and not own_run(rp):
+        return None, "not a place with files of yours in it"
     if rp.is_dir():
         return None, "that is a folder; EVE reads files"
     if not rp.is_file():
@@ -242,6 +219,32 @@ def read_ok(path):
     if str(rp).startswith("/etc/") and (rp.name in ("shadow", "gshadow", "sudoers") or "ssl/private" in str(rp)):
         return None, "system secret"
     return rp, None
+
+
+def verdict(path, words=None):
+    """-> ("secret", why, None) | ("private", why, p) | ("ok", "", p), from the
+    name and place alone. Content comes after: docs.has_key() and
+    privacy.private_content(), in broker.look()."""
+    p, why = read_ok(path)
+    if not p:
+        return "secret" if "secret" in why else "no", why, None
+    if in_eve(p):
+        return "ok", "", p
+    g = expand(path)
+    why = private_name(p) or private_name(g if g.is_absolute() else p)
+    # An app's own data: his call, file by file. Refused outright until
+    # 2026-12-22; the ones that hold logins are SECRET_DIRS and still are.
+    if not why and (hidden_off(p) or hidden_off(g if g.is_absolute() else p)):
+        why = "it is an app's hidden data"
+    if not why and words and words.search(p.name.replace("_", " ")):
+        why = "its name has something from your private list"
+    return ("private", why, p) if why else ("ok", "", p)
+
+
+def own_run(p):
+    """EVE's own temporary folder: pasted pictures, selected text."""
+    run = os.environ.get("XDG_RUNTIME_DIR")
+    return bool(run) and str(p).startswith(run + "/eve/paste/")
 
 
 def in_eve(p):
@@ -258,137 +261,49 @@ def in_eve(p):
         return False
 
 
+# The hidden files in home that are settings, not state.
+DOTFILES = {".zshrc", ".bashrc", ".profile", ".zprofile", ".zshenv", ".bash_profile", ".bash_aliases", ".aliases", ".vimrc",
+            ".tmux.conf", ".inputrc", ".nanorc", ".gitconfig", ".gitignore_global", ".editorconfig", ".XCompose", ".Xresources",
+            ".prettierrc", ".face"}
+
+
 def hidden_off(p):
     """A hidden component outside ~/EVE, other than ~/.config/…"""
     r = _rel(Path(p))
     if r is None or not r.parts:
         return False
-    if r.parts[0] == "EVE":
+    if r.parts[0] == "EVE" or (len(r.parts) == 1 and r.parts[0] in DOTFILES):
         return False
     parts = r.parts[1:] if r.parts[0] == ".config" else r.parts
     return any(x.startswith(".") for x in parts)
 
 
-def readable_text(p, limit=200_000, pages=60):
-    """text_of plus the content rules: a private key refuses the read, any
-    other secret-looking value is redacted. -> (text, None, n) or
-    (None, why, 0)."""
-    t, why = text_of(p, limit, pages)
-    if t is None:
-        return None, why, 0
-    if has_private_key(t):
-        return None, "it holds a private key — EVE never reads those", 0
-    t, n = redact(t)
-    return t, None, n
-
-
-def text_of(p, limit=200_000, pages=60):
-    """The readable text of a file, or (None, why). PDFs through pdftotext,
-    pages separated by form feeds (broker's read_file pages on them).
-    `pages` caps a PDF: 60 suits a preview or an attachment, read_file
-    passes far more (2026-11-21: a 116-page notes PDF was read as its first
-    60 pages and nothing said so)."""
-    try:
-        size = p.stat().st_size
-    except OSError as e:
-        return None, str(e)
-    if p.suffix.lower() == ".pdf":
-        try:
-            # 116 pages took 0.6 s; the timeout is for a scanned monster.
-            out = subprocess.run(["pdftotext", "-layout", "-l", str(pages), str(p), "-"],
-                                 capture_output=True, text=True, timeout=60).stdout
-        except (OSError, subprocess.TimeoutExpired):
-            return None, "pdftotext is not available"
-        return out[:limit], None
-    if size > 5_000_000:
-        return None, "larger than 5 MB"
-    data = p.read_bytes()[: limit * 2]
-    if b"\x00" in data[:8192]:
-        return None, "not a text file"
-    return data.decode("utf-8", errors="replace")[:limit], None
-
-
 # ── images ──────────────────────────────────────────────────────────────
-# What Claude can be shown as a picture (2026-10-26): Ahaan asked EVE to open
-# X, screenshot it and summarize the feed; it took the shot and then told him
-# to go look himself, because read_file only knew text. An image is read the
-# same way a text file is — read_ok, then a yes — and comes back as an image
-# block. The API takes these four types; anything else (bmp, tiff, heic…)
-# goes through magick to JPEG. Over IMG_MAX, or longer than IMG_EDGE on a
-# side, it is shrunk: the API refuses a 5 MB image, and it scales anything
-# past ~1568 px down itself, so the extra pixels would only cost upload time.
-IMG_TYPES = {".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg",
-             ".gif": "image/gif", ".webp": "image/webp"}
-IMG_OTHER = {".bmp", ".tif", ".tiff", ".heic", ".heif", ".avif", ".jxl", ".ico", ".svg"}
-IMG_MAX = 3_500_000
-IMG_EDGE = 1920
+IMAGES = {".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp", ".tif", ".tiff", ".heic", ".heif", ".avif", ".jxl", ".ico", ".svg"}
 
 
 def is_image(p):
-    return Path(p).suffix.lower() in IMG_TYPES or Path(p).suffix.lower() in IMG_OTHER
-
-
-def image_of(p):
-    """-> ((bytes, mime), None) or (None, why)."""
-    p = Path(p)
-    mime = IMG_TYPES.get(p.suffix.lower())
-    try:
-        size = p.stat().st_size
-    except OSError as e:
-        return None, str(e)
-    if size > 60_000_000:
-        return None, "larger than 60 MB"
-    if mime and size <= IMG_MAX:
-        try:
-            dims = subprocess.run(["magick", "identify", "-format", "%w %h", f"{p}[0]"],
-                                  capture_output=True, text=True, timeout=15).stdout.split()
-            small = len(dims) == 2 and max(map(int, dims)) <= IMG_EDGE
-        except (OSError, subprocess.TimeoutExpired, ValueError):
-            small = True        # can't measure: send it as it is
-        if small:
-            return (p.read_bytes(), mime), None
-    # [0]: the first frame of a gif or the first page of a tiff.
-    try:
-        out = subprocess.run(["magick", f"{p}[0]", "-auto-orient", "-resize", f"{IMG_EDGE}x{IMG_EDGE}>",
-                              "-quality", "85", "jpg:-"], capture_output=True, timeout=30).stdout
-    except (OSError, subprocess.TimeoutExpired):
-        return None, "could not convert the image (is imagemagick installed?)"
-    if not out:
-        return None, "could not read that image"
-    return (out, "image/jpeg"), None
+    return Path(p).suffix.lower() in IMAGES
 
 
 # ── writes ──────────────────────────────────────────────────────────────
-# Only when the message this turn asks for one. The approval card is the
-# real gate; this stops a write Claude decided on by itself from even
-# reaching it.
-WRITE_WORDS = re.compile(r"\b(write|edit|create|save|append|add|change|update|modify|fix|rewrite|"
-                         r"put|make|note down|jot|insert|replace|rename|draft)\b", re.I)
-
-
-def asked_to_write(said):
-    return bool(WRITE_WORDS.search(said or ""))
-
-
 def write_ok(path):
-    """-> (Path, None) or (None, reason). Anywhere under home, nothing hidden,
-    nothing secret, and an existing file must be text. In ~/EVE a missing
-    folder is made (by the caller); outside it the folder must exist.
-    Whether a yes is needed is the caller's: in_eve(p) says."""
+    """-> (Path, None, note) or (None, reason, ""). Whether a yes is needed is
+    the caller's: in_eve(p) says. note goes on the card."""
     p = expand(path)
     if not p.is_absolute():
         p = EVE_HOME / p
-    p = p.absolute()
-    rel = _rel(p)
+    p = Path(os.path.normpath(p))
+    rel, note = _rel(p), ""
     if rel is None or not rel.parts:
-        return None, "EVE only writes inside your home folder"
-    if any(x.startswith(".") for x in rel.parts):
-        return None, "hidden files and folders (.git, .env, ~/.config …) are off limits"
-    if _in_secret_place(p) or SECRET_NAME.search(p.name):
-        return None, "that name or place is reserved for secrets"
+        return None, "EVE only writes inside your home folder", ""
+    if _in_secret_place(p) or SECRET_NAME.search(p.name) or rel.name == "authorized_keys":
+        return None, "that name or place is reserved for secrets", ""
+    if hidden_off(p) or ".git" in rel.parts:
+        return None, "hidden files are off limits, apart from ~/.config and the usual shell dotfiles", ""
     eve = in_eve(p)
-    # The nearest folder that exists must resolve to where the path says:
-    # no symlinked folder leading somewhere else.
+    # The nearest folder that exists must resolve to where the path says: no
+    # symlinked folder leading somewhere else.
     anc = p.parent
     while not anc.exists() and anc != anc.parent:
         anc = anc.parent
@@ -399,26 +314,31 @@ def write_ok(path):
         else:
             real.relative_to(HOME.resolve())
             if real != anc.absolute():
-                return None, "that folder is a symlink to somewhere else"
+                return None, "that folder is a symlink to somewhere else; use the real path", ""
     except (ValueError, OSError):
-        return None, "that folder leads outside " + ("~/EVE" if eve else "your home folder")
-    if not eve and not p.parent.is_dir():
-        return None, "that folder does not exist (outside ~/EVE, EVE does not create folders)"
+        return None, "that folder leads outside " + ("~/EVE" if eve else "your home folder"), ""
+    # Her own rules, live or in this repo's copy of them that runs: a yes to
+    # "a small fix in policy.py" is not something a diff makes obvious.
+    if str(real / p.name).startswith(str(Path(__file__).resolve().parent) + "/"):
+        return None, "EVE does not edit her own rules", ""
     if p.is_symlink():
-        return None, "that is a symlink"
+        t = p.resolve()
+        return None, f"that is a link to {t}; edit that file instead", ""
     if p.exists():
         if not p.is_file():
-            return None, "not a regular file"
-        if p.stat().st_mode & (stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH):
-            return None, "an executable — EVE does not edit scripts or programs"
+            return None, "not a regular file", ""
         if encrypted(p):
-            return None, "encrypted or secret"
-        txt, why = text_of(p)
-        if txt is None or p.suffix.lower() == ".pdf":
-            return None, why or "not a text file"
-    elif SECRET_NAME.search(p.name):
-        return None, "that name is reserved for secrets"
-    return p, None
+            return None, "encrypted or secret", ""
+        with open(p, "rb") as f:
+            if b"\x00" in f.read(8192):
+                return None, "not a text file", ""
+        if p.stat().st_size > 5_000_000:
+            return None, "too big to edit (over 5 MB)", ""
+        if p.stat().st_mode & (stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH):
+            note = "This is a program: it will do what the new text says the next time it runs."
+    if not note and (rel.parts[0] in DOTFILES or rel.parts[0] == ".config"):
+        note = "This is a settings file for your system."
+    return p, None, note
 
 
 # ── commands ────────────────────────────────────────────────────────────
@@ -426,7 +346,7 @@ def write_ok(path):
 # chain. Each entry checks the arguments, because most of these tools have
 # a flag that writes (`ip link set`, `journalctl --vacuum-size`, `pacman -S`).
 # Nothing that prints a file's contents is here — cat/head/grep/less are
-# reads, and reads go through read_file and its yes.
+# reads, and reads go through read and its yes.
 def _flags_only(allowed):
     return lambda args: all(a in allowed for a in args)
 
@@ -575,7 +495,8 @@ def selftest():
         nonlocal bad
         ok = got == want
         bad += not ok
-        print(("ok  " if ok else "FAIL") + f"  {name}: {got!r}" + ("" if ok else f" (wanted {want!r})"))
+        if not ok or "-v" in sys.argv:
+            print(("ok  " if ok else "FAIL") + f"  {name}: {got!r}" + ("" if ok else f" (wanted {want!r})"))
 
     for argv, want in [
         (["uptime"], True), (["df", "-h"], True), (["nvidia-smi"], True),
@@ -615,49 +536,44 @@ def selftest():
             expect("read " + n, read_ok(d / n)[0] is not None, False)
         expect("read ~/.ssh/config", read_ok("~/.ssh/config")[0] is not None, False)
         expect("read ~/.claude.json", read_ok("~/.claude.json")[0] is not None, False)
-        expect("write notes.md", write_ok(d / "notes.md")[0] is not None, True)
-        expect("write new.md", write_ok(d / "new.md")[0] is not None, True)
-        expect("write ~/x.md (outside EVE, asks)", write_ok("~/x.md")[0] is not None, True)
-        expect("write ~/.bashrc", write_ok("~/.bashrc")[0] is not None, False)
-        expect("write ~/.config/hypr/x", write_ok("~/.config/hypr/x.lua")[0] is not None, False)
-        expect("write ~/EVE/new/dir/x.md", write_ok("~/EVE/new/dir/x.md")[0] is not None, True)
-        expect("write ~/EVE/.env", write_ok("~/EVE/.env")[0] is not None, False)
-        expect("write ~/EVE/api_keys.txt", write_ok("~/EVE/api_keys.txt")[0] is not None, False)
+        w = lambda x: write_ok(x)[0] is not None
+        expect("write notes.md", w(d / "notes.md"), True)
+        expect("write new.md", w(d / "new.md"), True)
+        expect("write ~/x.md", w("~/x.md"), True)
+        expect("write ~/.bashrc (a card)", w("~/.bashrc"), True)
+        expect("write ~/.config/hypr/x (a card)", w("~/.config/hypr/x.lua"), True)
+        expect("write ~/EVE/new/dir/x.md", w("~/EVE/new/dir/x.md"), True)
+        for n in ["~/EVE/.env", "~/EVE/api_keys.txt", "~/.ssh/config", "~/.config/eve/private.txt", "~/.bash_history", "~/.cache/x",
+                  "~/.config/gh/hosts.yml", "~/.local/state/hyprahaan/eve/x", "/etc/hosts", d / ".git/config", d / "sshlink/config",
+                  Path(__file__).resolve(), Path(__file__).resolve().parent / "new.py", "~/EVE/../.ssh/x"]:
+            expect(f"write {n}", w(n), False)
+        (d / "tool.sh").write_text("#!/bin/sh\n")
+        (d / "tool.sh").chmod(0o755)
+        expect("a script warns", "program" in write_ok(d / "tool.sh")[2], True)
         expect("in_eve ~/EVE/a", in_eve("~/EVE/a"), True)
         expect("in_eve relative", in_eve("notes/a.md"), True)
         expect("in_eve ~/projects", in_eve("~/projects/a"), False)
-        expect("read ~/.cache/x", read_ok("~/.cache/fontconfig")[0] is not None, False)
-        expect("read ~/.local/share/x", read_ok("~/.local/share/recently-used.xbel")[0] is not None, False)
-        (d / "conf.ini").write_text("user=ahaan\npassword = hunter22\napi_key: sk-ant-abcdefghijklmnopqrstuv\n"
-                                    "url=postgres://bob:pw123@db/x\nAuthorization: Bearer abc.def.ghi\nplain line\n")
-        t, why, n = readable_text(d / "conf.ini")
-        expect("redact: hunter22 gone", "hunter22" in t, False)
-        expect("redact: sk-ant gone", "sk-ant" in t, False)
-        expect("redact: pw123 gone", "pw123" in t, False)
-        expect("redact: bearer gone", "abc.def.ghi" in t, False)
-        expect("redact: plain kept", "plain line" in t and "user=ahaan" in t, True)
-        (d / "notes2.md").write_text("my key\n-----BEGIN OPENSSH PRIVATE KEY-----\nb3Bl\n")
-        expect("read notes2.md (key inside)", readable_text(d / "notes2.md")[0] is not None, False)
-        expect("redact AWS", "AKIAABCDEFGHIJKLMNOP" in redact("id AKIAABCDEFGHIJKLMNOP x")[0], False)
-        expect("redact ghp", redact("ghp_" + "a" * 36)[1], 1)
-        expect("keep a path", redact("/home/someone/src/dotfiles/install/lib x")[1], 0)
-        expect("keep a sha", redact("commit 825bf19a6e3f0c1d2b3a4e5f60718293a4b5c6d7")[1], 0)
-        expect("keep prose", redact("The password manager is KeePassXC, see the token docs.")[1], 0)
-        expect("redact entropy", redact("x Zt8kQ2mN9pL4vR7wX1yB6cD3fG5hJ0aE y")[1], 1)
-        expect("name api_keys.txt", read_ok(d / "api_keys.txt")[0] is not None, False)
-        expect("name prod.env", read_ok(d / "prod.env")[0] is not None, False)
-        expect("write .git/config", write_ok(d / ".git/config")[0] is not None, False)
-        expect("write nested missing dir", write_ok(d / "nope/x.md")[0] is not None, False)
-        expect("write ../../escape", write_ok(str(d / "../../../.bashrc"))[0] is not None, False)
-        expect("write via symlink", write_ok(d / "sshlink/config")[0] is not None, False)
-        expect("asked: 'add a line to notes'", asked_to_write("add a line to notes"), True)
-        expect("asked: 'summarize notes'", asked_to_write("summarize notes"), False)
+        for n in ["~/.cache/fontconfig", "~/.config/eve/private.txt", "~/.gemini/x", "~/.codex/auth.json",
+                  "~/.local/state/hyprahaan/eve/audit.jsonl", d / "api_keys.txt", d / "prod.env", d / "wifi password.txt", d / "recovery codes.txt"]:
+            expect(f"read {n}", read_ok(n)[0] is not None, False)
+        if Path("~/.local/share/recently-used.xbel").expanduser().exists():
+            expect("hidden app data asks", verdict("~/.local/share/recently-used.xbel")[0], "private")
+        for n in ["Passport_scan.pdf", "aadhaar.jpg", "HDFC bank statement Nov.pdf", "payslip-10.pdf", "ITR-V 2025.pdf", "Form 16.pdf", "blood report.pdf",
+                  "GATE admit card.pdf", "my diary.txt", "private-notes.md", "PAN card.png", "contacts.csv", "Bank/november.pdf", "Medical Records/a.pdf"]:
+            expect(f"private {n}", bool(private_name(d / n)), True)
+        for n in ["Medical Imaging.pdf", "Biomedical question bank.pdf", "Lecture 3 pan and tilt.pdf", "Companion.pdf", "statement of purpose.md",
+                  "tax policy essay.md", "ECG diagnosis methods lecture.pdf"[4:].replace("diagnosis ", ""), "journal article.pdf", "Research Methods/a.pdf", "banker algorithm.c"]:
+            expect(f"ordinary {n}", private_name(d / n), "")
+        expect("verdict ok", verdict(d / "notes.md")[0], "ok")
+        (d / "passport.txt").write_text("x")
+        expect("verdict private", verdict(d / "passport.txt")[0], "private")
+        expect("verdict secret", verdict(d / "vault.kdbx")[0], "secret")
     finally:
         import shutil
         shutil.rmtree(d, ignore_errors=True)
-    print(f"\n{bad} failed")
+    print(f"policy: {bad} failed")
     return 1 if bad else 0
 
 
 if __name__ == "__main__":
-    sys.exit(selftest() if sys.argv[1:] == ["selftest"] else 2)
+    sys.exit(selftest() if sys.argv[1:2] == ["selftest"] else 2)

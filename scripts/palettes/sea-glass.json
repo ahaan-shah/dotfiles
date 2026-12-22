@@ -1,0 +1,30 @@
+{
+  "name": "Sea Glass",
+  "mode": "light",
+  "source": "hyprahaan, 2026-12-22",
+  "wallpaper": "None",
+  "alpha": "100",
+  "special": {
+    "background": "#dde7e6",
+    "foreground": "#25383b",
+    "cursor": "#25383b"
+  },
+  "colors": {
+    "color0": "#dde7e6",
+    "color1": "#97484b",
+    "color2": "#436a50",
+    "color3": "#765f27",
+    "color4": "#3f6483",
+    "color5": "#74537d",
+    "color6": "#2f696f",
+    "color7": "#415659",
+    "color8": "#748889",
+    "color9": "#4a7a80",
+    "color10": "#527a5f",
+    "color11": "#877038",
+    "color12": "#507593",
+    "color13": "#84638d",
+    "color14": "#3f7a80",
+    "color15": "#1b2a2d"
+  }
+}

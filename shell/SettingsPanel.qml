@@ -82,7 +82,14 @@ Rectangle {
     readonly property int boxStep: 49
 
     readonly property bool searching: panel.query.trim().length > 0
-    readonly property var rows: panel.searching ? Settings.search(panel.pageKey, panel.query)
+    // The power menu's minutes page: the prompt IS the input, there is nothing
+    // to list or search, and Enter goes on to the actions.
+    // The backup's commit message is the same kind of page, except that there an
+    // empty prompt is an answer: the greyed-out message.
+    readonly property bool askingMessage: panel.pageKey === "system/backup/configs"
+    readonly property bool asking: panel.pageKey === "system/power/schedule" || panel.askingMessage
+    readonly property var rows: panel.asking ? []
+                              : panel.searching ? Settings.search(panel.pageKey, panel.query)
                                                 : Settings.rowsFor(panel.pageKey)
     // No crumbParts any more. It fed the header's "where you are" text, and
     // the header is gone — see the card's layout. Settings.crumb still exists
@@ -172,6 +179,12 @@ Rectangle {
     function endEdit() {
         panel.editingKey = ""
         searchInput.forceActiveFocus()
+    }
+    // A "text" row's box (a space's name). A search hit names its own page.
+    function commitText(r, text) {
+        list.rememberScroll()
+        panel.endEdit()
+        Settings.setText(r.pageKey !== undefined ? r.pageKey : panel.pageKey, r.id, text)
     }
     function commitValue(id, text) {
         list.rememberScroll()
@@ -307,11 +320,34 @@ Rectangle {
         return true
     }
 
+    // The effort slider under an agent's models. Left and Right move it from
+    // any row, as in Claude's own model menu, so it is not a row itself; it
+    // stops at its ends. Esc and Backspace are the way back from that page.
+    readonly property var effort: panel.searching ? null : Settings.effortOf(panel.pageKey)
+    function stepEffort(dir) {
+        if (!panel.effort) return false
+        list.rememberScroll()
+        Settings.setEffort(panel.pageKey, panel.effort.at + dir)
+        return true
+    }
+
     function activate(i) {
+        if (panel.askingMessage) {
+            BackupState.start(panel.query)
+            panel.requestClose()
+            return
+        }
+        if (panel.asking) {
+            const mins = PowerMenu.parseMinutes(panel.query)
+            if (mins === 0) return          // not a number of minutes: stay put
+            PowerMenu.minutes = mins
+            panel.jumpTo(panel.pageKey + "/action", true)
+            return
+        }
         const r = panel.rows[i]
         if (!r) return
         if (r.kind === "menu") { panel.enter(r); return }
-        if (r.kind === "value") { panel.beginEdit(r.id); return }
+        if (r.kind === "value" || r.kind === "text") { panel.beginEdit(r.id); return }
         if (r.kind === "keybind") { panel.beginRebind(i); return }
         // Everything past here can change the listing under the view — a
         // toggle, a choice moving its "current" mark — and all of it patches
@@ -481,7 +517,11 @@ Rectangle {
                     anchors.fill: parent
                     verticalAlignment: Text.AlignVCenter
                     visible: searchInput.text.length === 0
-                    text: panel.pageKey === "" ? "Search settings…"
+                    text: panel.askingMessage ? BackupState.defaultMessage
+                        : panel.asking ? "Minutes from now…"
+                        : panel.pageKey === "system/power/schedule/action"
+                          ? "In " + PowerMenu.minutes + (PowerMenu.minutes === 1 ? " minute…" : " minutes…")
+                        : panel.pageKey === "" ? "Search settings…"
                                                : "Search " + Settings.pageTitle(panel.pageKey).toLowerCase() + "…"
                     color: Theme.dimmer
                     font: searchInput.font
@@ -510,7 +550,7 @@ Rectangle {
                         // nested in a couple levels, thats fine".
                         panel.back(); event.accepted = true
                     } else if (event.key === Qt.Key_Left && searchInput.cursorPosition === 0) {
-                        if (!panel.cycle(panel.sel, -1)) panel.back()
+                        if (!panel.stepEffort(-1) && !panel.cycle(panel.sel, -1)) panel.back()
                         event.accepted = true
                     } else if (event.key === Qt.Key_Backspace && searchInput.text.length === 0) {
                         panel.back(); event.accepted = true
@@ -569,7 +609,7 @@ Rectangle {
                     } else if (event.key === Qt.Key_Right && searchInput.cursorPosition === searchInput.text.length) {
                         const r = panel.rows[panel.sel]
                         if (r && r.kind === "menu") { panel.enter(r); event.accepted = true }
-                        else if (panel.cycle(panel.sel, 1)) event.accepted = true
+                        else if (panel.stepEffort(1) || panel.cycle(panel.sel, 1)) event.accepted = true
                     }
                 }
             }
@@ -840,6 +880,14 @@ Rectangle {
                         visible: (row.modelData.thumb || "") === ""
                         Layout.preferredWidth: Theme.iconSlot
                         Layout.preferredHeight: Theme.iconSlot
+                        // A brand's own mark (EVE's agents), in its own colours.
+                        Image {
+                            anchors.centerIn: parent
+                            visible: (row.modelData.logo || "") !== ""
+                            source: row.modelData.logo || ""
+                            width: 18; height: 18
+                            sourceSize: Qt.size(60, 60)
+                        }
                         Text {
                             id: rowIcon
                             anchors.centerIn: parent
@@ -857,7 +905,9 @@ Rectangle {
                             // "this row" is one more than is needed, and the
                             // second one arriving late is worse than not
                             // arriving.
-                            color: Theme.alpha(Theme.text, 0.65)
+                            // Except an emoji (a space's): that alpha would
+                            // fade a picture, not tint a glyph.
+                            color: Theme.alpha(Theme.text, row.modelData.iconFont === Settings.emojiFont ? 1 : 0.65)
                             // Almost always Theme.font, which carries every
                             // glyph in this menu. The exception is a row whose
                             // mark lives somewhere else — the browsers draw
@@ -975,7 +1025,11 @@ Rectangle {
                                : Math.min(parent.width - panel.valueMid - parent.w / 2,
                                           parent.width + panel.valueOver - 4 - parent.w)
                             text: row.modelData.trail || ""
-                            color: Theme.dimmer
+                            // The one in use, on a page of doors (EVE's agents).
+                            // Text and weight, not the accent: some palettes'
+                            // accent is as quiet as the dim it sits beside.
+                            color: row.modelData.current ? Theme.text : Theme.dimmer
+                            font.weight: row.modelData.current ? Font.DemiBold : Font.Normal
                             font.family: Theme.font
                             font.pixelSize: Theme.fsSub
                             elide: Text.ElideLeft
@@ -1254,6 +1308,73 @@ Rectangle {
                         }
                     }
 
+                    // ── a text row: a wide box and nothing else ────────────
+                    // A space's name (2026-12-22). The value box above in
+                    // everything but its width and its missing steppers; the
+                    // reasons for readOnly, the re-bound text and callLater
+                    // are written there.
+                    Loader {
+                        active: row.modelData.kind === "text"
+                        visible: active
+                        Layout.alignment: Qt.AlignVCenter
+                        sourceComponent: Component {
+                            Rectangle {
+                                id: textBox
+                                implicitWidth: 190
+                                implicitHeight: 30
+                                radius: 9
+                                readonly property bool editing: panel.editingKey === row.modelData.id
+                                color: textBox.editing ? Theme.alpha(Theme.accent, 0.18)
+                                       : row.isSel      ? Theme.alpha(Theme.text, 0.10)
+                                                        : Theme.alpha(Theme.text, 0.055)
+                                border.width: 1
+                                border.color: textBox.editing ? Theme.accent
+                                            : row.isSel ? Theme.alpha(Theme.text, 0.22) : "transparent"
+                                TextInput {
+                                    id: textInput
+                                    anchors { fill: parent; leftMargin: 10; rightMargin: 10 }
+                                    verticalAlignment: TextInput.AlignVCenter
+                                    clip: true
+                                    maximumLength: 40
+                                    text: row.modelData.value || ""
+                                    color: Theme.text
+                                    font.family: Theme.font
+                                    font.pixelSize: Theme.fsRow
+                                    selectByMouse: true
+                                    selectionColor: Theme.alpha(Theme.accent, 0.45)
+                                    readOnly: !textBox.editing
+                                    Keys.onPressed: event => {
+                                        const enter = event.key === Qt.Key_Return || event.key === Qt.Key_Enter
+                                        if (!enter && event.key !== Qt.Key_Escape) return
+                                        const typed = textInput.text
+                                        textInput.text = Qt.binding(() => row.modelData.value || "")
+                                        if (enter) panel.commitText(row.modelData, typed)
+                                        else panel.endEdit()
+                                        event.accepted = true
+                                    }
+                                }
+                                function grabIfEditing() {
+                                    if (!textBox.editing) return
+                                    Qt.callLater(function() {
+                                        if (!textBox.editing) return
+                                        textInput.forceActiveFocus()
+                                        textInput.selectAll()
+                                    })
+                                }
+                                Connections {
+                                    target: panel
+                                    function onEditingKeyChanged() { textBox.grabIfEditing() }
+                                }
+                                Component.onCompleted: textBox.grabIfEditing()
+                                MouseArea {
+                                    anchors.fill: parent
+                                    enabled: !textBox.editing
+                                    onClicked: { panel.sel = row.index; panel.beginEdit(row.modelData.id) }
+                                }
+                            }
+                        }
+                    }
+
                     // ── a keybind row: the combo, on the right ─────────────
                     // Same shape as a window rule's value box and deliberately
                     // so — both are "here is the setting, and here is what it
@@ -1459,6 +1580,21 @@ Rectangle {
             }
         }
 
+        Loader {
+            Layout.fillWidth: true
+            Layout.topMargin: 10
+            active: panel.effort !== null
+            visible: active
+            sourceComponent: Component {
+                EffortSlider {
+                    labels: panel.effort ? panel.effort.labels : []
+                    at: panel.effort ? panel.effort.at : 0
+                    note: panel.effort ? panel.effort.name : ""
+                    onMoved: i => { list.rememberScroll(); Settings.setEffort(panel.pageKey, i) }
+                }
+            }
+        }
+
         // What window-rules.sh said when it refused. A BANNER and not a toast,
         // for the same reason the battery panel's unenforced-cap warning is a
         // caption: it is about the box you are looking at, and it should be
@@ -1518,7 +1654,7 @@ Rectangle {
             Layout.fillWidth: true
             Layout.topMargin: 10
             Layout.bottomMargin: 6
-            visible: panel.rows.length === 0
+            visible: panel.rows.length === 0 && !panel.asking
             text: panel.searching ? "No matches" : "Loading…"
             horizontalAlignment: Text.AlignHCenter
             color: Theme.dimmer

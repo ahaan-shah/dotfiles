@@ -110,7 +110,7 @@ QtObject {
                 // About moved in here from the root for that reason; it was
                 // the one root row that answered a question rather than
                 // changing something.
-                { id: "system",  icon: "󰘚", title: "System",  kind: "menu",   sub: "power menu, power profile, about" }
+                { id: "system",  icon: "󰘚", title: "System",  kind: "menu",   sub: "power menu, power profile, backup, about" }
             ]
         },
 
@@ -213,11 +213,17 @@ QtObject {
                 { id: "keybindings", icon: "󰌌", title: "Keybindings",     kind: "menu", sub: "every bind, searchable" },
                 { id: "windowrules", icon: "󰖯", title: "Window rules",    kind: "menu", sub: "borders, gaps, rounding, opacity, blur, animation" },
                 { id: "shell",       icon: "󰨇", title: "Shell",           kind: "menu", sub: "bar, dock, app switcher" },
+                { id: "spaces",      icon: "󰌨", title: "Spaces",          kind: "menu", sub: "a workspace per project, with its own emoji, name and apps" },
                 { id: "notifications", icon: "󰂚", title: "Notifications", kind: "menu", sub: "do not disturb, sound, auto-dismiss, how long" },
                 { id: "ai",          icon: "󰧑", title: "AI",              kind: "menu", sub: "enable EVE, what it may do, its model" },
                 { id: "defaults",    icon: "󰀻", title: "Defaults",        kind: "menu", sub: "browser, terminal, editor, PDFs" }
             ]
         },
+
+        // 2026-12-22. The rows are not here: this page and the ones under it
+        // (setup/spaces/<id>, …/emoji, …/apps) follow SpacesState.spaces, so
+        // _spaceRows builds them. The entry is what search and pageTitle need.
+        "setup/spaces": { title: "Spaces", icon: "󰌨", rows: [] },
 
         // Added 2026-10-08 on Ahaan's instruction: Dock and App switcher moved
         // out of Setup's own list into this category, and AI moved in beside it.
@@ -401,7 +407,7 @@ QtObject {
             title: "AI", icon: "󰧑",
             rows: [
                 { id: "enabled", icon: "󰚩", title: "Enable EVE",         kind: "toggle" },
-                { id: "model",   icon: "󰙴", title: "Model",              kind: "menu", sub: "which Claude EVE talks to" },
+                { id: "agent",   icon: "󰙴", title: "Agent",              kind: "menu", sub: "which model EVE runs on: Claude, ChatGPT, Gemini" },
                 // 2026-12-19, with the card's redesign: Ahaan picks the face
                 // her replies are read in. System font = the shell's own.
                 { id: "font",    icon: "󰛖", title: "Font",               kind: "menu", sub: "what her replies are set in" },
@@ -409,23 +415,23 @@ QtObject {
                 // chats past the new age the next time the pill opens.
                 { id: "keep",    icon: "󰃰", title: "Keep chats for",     kind: "cycle",
                   options: Array.from({ length: 30 }, (_, i) => String(i + 1)),
-                  labels: Array.from({ length: 30 }, (_, i) => (i + 1) + (i ? " days" : " day")) }
+                  labels: Array.from({ length: 30 }, (_, i) => (i + 1) + (i ? " days" : " day")) },
+                // His own list of words no model is ever told (chat.py hide):
+                // opens it in the editor.
+                { id: "hide",    icon: "󰈉", title: "Things to hide",     kind: "action",
+                  // For search only: a drawn `sub` makes every row on the page tall.
+                  detail: "privacy private words EVE never tells a model" }
             ]
         },
 
-        // Added 2026-10-20, when EVE stopped being a local planner and became
-        // Claude in a popup (jarvis/chat.py): which model answers. ui.conf
-        // AI_MODEL, ticked by _decorate from UiConfig.aiModel — the dock
-        // Position page's shape. A change applies from the next message, in
-        // the same conversation.
-        "setup/ai/model": {
-            title: "Model", icon: "󰙴",
-            rows: [
-                { id: "sonnet", icon: "󰚩", title: "Sonnet 5.5", kind: "choice", sub: "the everyday one" },
-                { id: "haiku",  icon: "󰚩", title: "Haiku 5.5",  kind: "choice", sub: "fastest, for quick lookups" },
-                { id: "opus",   icon: "󰚩", title: "Opus 5.5",   kind: "choice", sub: "the deepest, and the slowest" }
-            ]
-        },
+        // Agent (Ahaan's word for it) -> its models, with one effort slider
+        // under them (EffortSlider.qml). The rows are root._aiRows, from what
+        // each CLI offers today; before it, one page with three Claude names.
+        // A change applies from the next message, in the same conversation.
+        "setup/ai/agent":        { title: "Agent",    icon: "󰙴", rows: [] },
+        "setup/ai/agent/claude": { title: "Claude",   icon: "󰚩", rows: [] },
+        "setup/ai/agent/codex":  { title: "ChatGPT",  icon: "󰚩", rows: [] },
+        "setup/ai/agent/agy":    { title: "Gemini",   icon: "󰚩", rows: [] },
 
         "security": {
             title: "Security", icon: "󰒃",
@@ -545,8 +551,24 @@ QtObject {
         // coincidence of naming rather than a relationship. Without it
         // "catppuccin" and "catppuccin-latte" — a dark theme and a light one —
         // collapse behind one door in a list short enough to read whole.
-        "theme/palette": { title: "Palette", icon: "󰸌", list: "palettes",
-                           pref: "PALETTE", noGroup: true, swatch: true },
+        //
+        // Three ways in since 2026-12-22 (Ahaan: "split the palettes into 3
+        // categories, pywal, light and dark"). Pywal is a choice and not a
+        // door: it is one palette, the one the wallpaper makes, and a page
+        // holding a single row would be a wasted step. Which door a palette is
+        // behind is its file's "mode"; see _paletteRow for the ticks.
+        "theme/palette": {
+            title: "Palette", icon: "󰸌", pref: "PALETTE",
+            rows: [
+                { id: "pywal", icon: "󰸉", title: "Pywal", kind: "choice", value: "pywal" },
+                { id: "light", icon: "󰖨", title: "Light", kind: "menu", sub: "light palettes" },
+                { id: "dark",  icon: "󰖔", title: "Dark",  kind: "menu", sub: "dark palettes" }
+            ]
+        },
+        "theme/palette/light": { title: "Light", icon: "󰖨", list: "palettes-light",
+                                 pref: "PALETTE", noGroup: true, swatch: true },
+        "theme/palette/dark":  { title: "Dark", icon: "󰖔", list: "palettes-dark",
+                                 pref: "PALETTE", noGroup: true, swatch: true },
 
         // ── Wallpapers ────────────────────────────────────────────────────
         // This was finder's own wallpaper MODE until 2026-09-15 — ALT+W, its
@@ -629,17 +651,41 @@ QtObject {
             title: "System", icon: "󰘚",
             rows: [
                 { id: "power",        icon: "󰐥", title: "Power menu",    kind: "menu",
-                  sub: "sleep, hibernate, shut down, reboot, log out" },
+                  sub: "sleep, hibernate, shut down, reboot, log out, schedule" },
                 { id: "powerprofile", icon: "󰾅", title: "Power profile", kind: "menu",
                   sub: "how hard the machine is allowed to run" },
+                { id: "backup",       icon: "󰁯", title: "Backup",        kind: "menu",
+                  sub: "save the desktop configs to github, personal files" },
                 { id: "about",        icon: "󰋼", title: "About",         kind: "action" }
             ]
         },
 
         "system/power": {
-            title: "Power menu", icon: "󰐥",
-            rows: PowerMenu.items.map(p => ({ id: p.key, icon: p.icon, title: p.label, kind: "action" }))
+            title: "Power menu", icon: "󰐥", rows: []   // _powerRows
         },
+        // Two pages, as on SUPER+Escape: the minutes, typed straight into the
+        // prompt (SettingsPanel.asking), then the action. noSearch: the same
+        // six names as the page above, so every one of them would come up
+        // twice in a root search.
+        "system/power/schedule":        { title: "Schedule", icon: "󰔛", noSearch: true, rows: [] },
+        "system/power/schedule/action": { title: "Action",   icon: "󰔛", noSearch: true, rows: [] },
+
+        // Ahaan, 2026-12-22. "Desktop configs" is bkpdots, then a commit and a
+        // push: its page is only a prompt for the commit message, already
+        // filled in greyed out, so Enter all the way through backs up
+        // (SettingsPanel.asking, BackupState, scripts/config-backup.sh).
+        // "Personal files" is there to be built: Enter on it does nothing yet.
+        "system/backup": {
+            title: "Backup", icon: "󰁯",
+            rows: [
+                { id: "configs", icon: "󰒓", title: "Desktop configs", kind: "menu",
+                  sub: "bkpdots: hyprland, bar, scripts and themes, committed and pushed to github" },
+                // No `sub`: on a row that is not a menu it is drawn, and makes
+                // every row on the page the tall kind.
+                { id: "files",   icon: "󰉋", title: "Personal files",  kind: "action", trail: "not set up yet" }
+            ]
+        },
+        "system/backup/configs": { title: "Commit message", icon: "󰒓", noSearch: true, rows: [] },
 
         // "choice" and not "action": one of the three is always in force, and
         // that is what the tick on a choice row says. _decorate is what marks
@@ -895,6 +941,11 @@ QtObject {
 
     function pageTitle(key) {
         if (root.pages[key]) return root.pages[key].title
+        if (root._isSpacePage(key)) {
+            const seg = key.split("/")
+            const sp = SpacesState.byId(seg[2])
+            return seg[3] === "emoji" ? "Emoji" : seg[3] === "apps" ? "Apps" : sp ? sp.name : "Spaces"
+        }
         // A group page is titled after the group itself.
         const lk = root.listPageKeyOf(key)
         return (lk !== "" && lk !== key) ? key.substring(lk.length + 1) : "Settings"
@@ -925,7 +976,184 @@ QtObject {
         return parts
     }
 
+    // ── spaces ────────────────────────────────────────────────────────────
+    // Named on a row whose icon is an emoji, so the panel draws it at full
+    // strength. iconFont because search already carries that field through.
+    readonly property string emojiFont: "Noto Color Emoji"
+    function _isSpacePage(key) { return key === "setup/spaces" || key.indexOf("setup/spaces/") === 0 }
+
+    // Asks the panel to come up on a page, and with `edit` in that row's box.
+    // From the drawer the menu is shut; from the menu itself it just moves.
+    signal pageRequested(string key, string edit)
+    function openPage(key, edit) { root.pageRequested(key, edit) }
+
+    function _spaceRows(key) {
+        const seg = key.split("/")
+        if (seg.length === 2) {
+            const top = [{ id: "enabled", icon: "󰌨", title: "Spaces", kind: "toggle",
+                           active: SpacesState.enabled, pending: false }]
+            if (!SpacesState.enabled) return top
+            return top.concat(SpacesState.spaces.map(s => ({ id: s.id, icon: s.emoji, iconFont: root.emojiFont,
+                                                                     title: s.name, kind: "menu" })),
+                              [{ id: "new", icon: "󰐕", title: "New space", kind: "action" }])
+        }
+        const sp = SpacesState.byId(seg[2])
+        if (!sp) return []
+        if (seg[3] === "emoji")
+            return EmojiIndex.emoji.map(e => ({ id: e.emoji, icon: e.emoji, iconFont: root.emojiFont,
+                                                title: e.name, kind: "choice", value: e.emoji, active: e.emoji === sp.emoji }))
+        // One glyph for every app, not their icons: Ahaan's call for this menu
+        // (see "what a listing row is drawn with").
+        if (seg[3] === "apps")
+            return AppIndex.apps.map(a => ({ id: a.path, icon: "󰀻", title: a.name, kind: "check",
+                                             active: sp.apps.some(x => x.path === a.path) }))
+        return [
+            { id: "name",   icon: "󰏫", title: "Name",  kind: "text", value: sp.name },
+            { id: "emoji",  icon: sp.emoji, iconFont: root.emojiFont, title: "Emoji", kind: "menu" },
+            { id: "apps",   icon: "󰀻", title: "Apps",  kind: "menu",
+              trail: sp.apps.length ? String(sp.apps.length) : "None" },
+            // Going in while nothing is open there starts the apps above.
+            { id: "auto",   icon: "󰐊", title: "Open apps on entry", kind: "toggle", active: sp.autoOpen, pending: false },
+            { id: "remove", icon: "󰆴", title: "Remove space", kind: "action" }
+        ]
+    }
+
+    // ── who EVE runs on ───────────────────────────────────────────────────
+    // The marks the agent usage panel already draws. In the icon slot, where a
+    // filled or empty circle said which was in use for one afternoon; that is
+    // the tick's job on the models, and the accent on the agents.
+    function _aiLogo(p) { return Qt.resolvedUrl("assets/" + p + ".svg") }
+
+    // What was just chosen, until the file has caught up. UiConfig re-reads
+    // ui.conf 300 ms after each write, so a second press inside that window saw
+    // the first one's value come back, and stepped from there.
+    property var _aiDraft: null             // { agent, model, effort, use }
+    function _aiNow(p) {
+        const d = root._aiDraft
+        return d && d.agent === p ? { model: d.model, effort: d.effort } : JarvisState.choiceOf(p)
+    }
+    function _aiUsed(p) { return root._aiDraft && root._aiDraft.use ? root._aiDraft.agent === p : JarvisState.provider === p }
+
+    function _aiRows(key) {
+        const p = key.split("/")[3]
+        if (!p)
+            return JarvisState.providerIds.map(id => {
+                const c = JarvisState.providers[id]
+                return { id: id, icon: "", logo: root._aiLogo(id), title: JarvisState.providerName(id), kind: "menu",
+                         current: root._aiUsed(id),
+                         trail: !c ? "" : c.ready ? root._aiModel(id, root._aiNow(id).model).name
+                              : c.why === "not installed" ? "Not installed" : "Sign in" }
+            })
+        const c = JarvisState.providers[p]
+        if (!c) return []
+        if (!c.ready)
+            return c.why === "not installed" ? [{ id: "none", icon: "󰅖", title: "Its command is not installed", kind: "info" }]
+                                             : [{ id: "signin", icon: "󰍂", title: "Sign in to " + JarvisState.providerName(p), kind: "action" }]
+        const now = root._aiNow(p).model, used = root._aiUsed(p)
+        return c.models.map(m => ({ id: m.id, icon: "", logo: root._aiLogo(p), title: m.name, kind: "choice", value: m.id,
+                                    active: used && m.id === now }))
+    }
+    function _aiModel(p, id) {
+        const c = JarvisState.providers[p]
+        return (c && c.models || []).find(m => m.id === id) || { id: id, name: "", efforts: [], effort: "" }
+    }
+
+    // The slider under one agent's models: its model's own levels, or null
+    // where there is nothing to set (no such page, signed out, a model without).
+    function effortOf(key) {
+        const seg = key.split("/")
+        if (key.indexOf("setup/ai/agent/") !== 0 || seg.length !== 4) return null
+        const c = JarvisState.providers[seg[3]]
+        if (!c || !c.ready) return null
+        const now = root._aiNow(seg[3]), m = root._aiModel(seg[3], now.model), ef = m.efforts || []
+        if (ef.length < 2) return null
+        return { name: m.name, options: ef, at: Math.max(0, ef.indexOf(now.effort)),
+                 labels: ef.map(e => e === "xhigh" ? "X-High" : e.charAt(0).toUpperCase() + e.slice(1)) }
+    }
+    // Moving it on an agent that is not in use only sets what that one will
+    // use: Left is "back" on most pages, and must not switch who answers.
+    function setEffort(key, i) {
+        const e = root.effortOf(key), p = key.split("/")[3]
+        if (e && i >= 0 && i < e.options.length && i !== e.at) root._aiSet(p, root._aiNow(p).model, e.options[i], false)
+    }
+
+    function _aiSet(p, model, effort, use) {
+        const d = root._aiDraft
+        if (d && d.agent !== p && _aiSave.running) root._aiWrite()
+        root._aiDraft = { agent: p, model: model, effort: effort, use: use || !!(d && d.agent === p && d.use) }
+        UiConfig[({ claude: "aiPickClaude", codex: "aiPickCodex", agy: "aiPickAgy" })[p]] = model + (effort ? ":" + effort : "")
+        if (use) UiConfig.aiProvider = p
+        _aiSave.restart()
+        _aiSettle.restart()
+    }
+    // Both keys in ONE command, a held arrow key written once. Two setDockPref
+    // calls in a row start one Process twice, and the second start is dropped:
+    // the model was saved and the switch to its agent was not (2026-12-22).
+    function _aiWrite() {
+        const d = root._aiDraft
+        _aiSave.stop()
+        if (!d) return
+        const set = root._q(root.scriptDir + "/ui-prefs.sh") + " set "
+        root._sh(set + "AI_PICK_" + d.agent.toUpperCase() + " " + root._q(d.model + (d.effort ? ":" + d.effort : ""))
+                 + (d.use ? " && " + set + "AI_PROVIDER " + d.agent : ""))
+    }
+    property var _aiSaveTimer: Timer { id: _aiSave; interval: 250; onTriggered: root._aiWrite() }
+    property var _aiSettleTimer: Timer { id: _aiSettle; interval: 1500; onTriggered: root._aiDraft = null }
+
+    function _aiActivate(key, row) {
+        const p = key.split("/")[3]
+        if (row.id === "signin") {
+            JarvisState.forgetModels()
+            root._sh("python3 " + root._q(JarvisState.chat) + " signin " + p)
+            return true
+        }
+        if (row.kind === "choice") {
+            // The slider stays where it is, if this model has that level.
+            const m = root._aiModel(p, row.id), was = root._aiNow(p).effort
+            root._aiSet(p, row.id, (m.efforts || []).indexOf(was) >= 0 ? was : (m.effort || ""), true)
+        }
+        return false
+    }
+
+    // Always false: nothing on these pages closes the menu.
+    function _spaceActivate(key, row) {
+        const seg = key.split("/")
+        if (seg.length === 2) {
+            if (row.id === "enabled") root.setDockPref("SPACES_ENABLED", row.active === true ? "off" : "on")
+            else if (row.id === "new") root.openPage("setup/spaces/" + SpacesState.add().id, "name")
+            return false
+        }
+        const sp = SpacesState.byId(seg[2])
+        if (!sp) return false
+        if (seg[3] === "emoji") SpacesState.update(sp.id, { emoji: row.value })
+        else if (seg[3] === "apps") {
+            const a = AppIndex.apps.find(x => x.path === row.id)
+            if (a) SpacesState.toggleApp(sp.id, { name: a.name, path: a.path, icon: a.icon, exec: a.exec,
+                                                  terminal: a.terminal, flatpakId: a.flatpakId })
+        }
+        else if (row.id === "auto") SpacesState.update(sp.id, { autoOpen: !sp.autoOpen })
+        else if (row.id === "remove") { root.openPage("setup/spaces", ""); SpacesState.remove(sp.id) }
+        return false
+    }
+
+    // A "text" row's box, on Enter. An empty name keeps the old one.
+    function setText(key, id, text) {
+        const t = String(text).trim()
+        if (root._isSpacePage(key) && id === "name" && t !== "") SpacesState.update(key.split("/")[2], { name: t })
+    }
+
+    // Built here and not in `pages`, because the Cancel row comes and goes.
+    function _powerRows(key) {
+        const row = p => ({ id: p.key, icon: p.icon, title: p.label,
+                            kind: p.key === "schedule" ? "menu" : "action" })
+        if (key === "system/power") return PowerMenu.menu.map(row)
+        return PowerMenu.items.map(row)
+    }
+
     function rowsFor(key) {
+        if (root._isSpacePage(key)) return root._spaceRows(key)
+        if (key.indexOf("setup/ai/agent") === 0) return root._aiRows(key)
+        if (key === "system/power" || key === "system/power/schedule/action") return root._powerRows(key)
         const p = root.pages[key]
         if (p && p.list) return (root.grouped[key] || ({})).top || []
         if (p) return p.rows.map(r => root._decorate(key, r))
@@ -1015,6 +1243,11 @@ QtObject {
             return r
         }
 
+        if (key === "system/backup" && r.id === "configs" && BackupState.running)
+            return { id: r.id, icon: r.icon, title: r.title, kind: r.kind, sub: r.sub, trail: "running" }
+
+        if (key === "theme/palette") return root._paletteRow(r)
+
         // How many the palette actually keeps — the one thing that says whether
         // the shortlist is worth opening.
         //
@@ -1102,17 +1335,13 @@ QtObject {
         if (key === "setup/ai" && r.id === "enabled")
             return { id: r.id, icon: r.icon, title: r.title, kind: r.kind,
                      sub: r.sub || "", active: UiConfig.aiEnabled !== "off", pending: false }
-        if (key === "setup/ai" && r.id === "model")
-            return { id: r.id, icon: r.icon, title: r.title, kind: r.kind, sub: r.sub,
-                     trail: ({ sonnet: "Sonnet 5.5", haiku: "Haiku 5.5", opus: "Opus 5.5" })[root.aiModel] }
+        if (key === "setup/ai" && r.id === "agent")
+            return { id: r.id, icon: r.icon, title: r.title, kind: r.kind, sub: r.sub, trail: JarvisState.chosen.name }
         if (key === "setup/ai" && r.id === "keep")
             return Object.assign({}, r, { value: root.aiKeepDays })
         if (key === "setup/ai" && r.id === "font")
             return { id: r.id, icon: r.icon, title: r.title, kind: r.kind, sub: r.sub,
                      trail: UiConfig.aiFont === "system" || UiConfig.aiFont === "" ? "System font" : UiConfig.aiFont }
-        if (key === "setup/ai/model")
-            return { id: r.id, icon: r.icon, title: r.title, kind: r.kind, sub: r.sub,
-                     value: r.id, active: r.id === root.aiModel }
 
         // Bare switches, like the bar's; the Sound door says which one plays.
         if (key === "setup/notifications" && r.id === "dnd")
@@ -1160,18 +1389,21 @@ QtObject {
         const lk = root.listPageKeyOf(scopeKey)
         if (lk !== "" && lk !== scopeKey) scopeKey = lk
         const out = []
-        for (const key in root.pages) {
+        // One space's pages are not in `pages`, so typing on one searches it.
+        const own = root._isSpacePage(scopeKey) && !root.pages[scopeKey]
+        for (const key of own ? [scopeKey] : Object.keys(root.pages)) {
             if (scopeKey !== "" && key !== scopeKey && key.indexOf(scopeKey + "/") !== 0) continue
             // A page that holds the same rows as another one answers nothing
             // extra and doubles every hit — see the by-palette wallpaper page.
             // Only ever skipped as a NEIGHBOUR, never as the scope: typing on
             // that page has to search that page, or the one list on this card
             // you cannot filter would be the longest one.
-            if (key !== scopeKey && root.pages[key].noSearch) continue
+            const page = root.pages[key] || ({})
+            if (key !== scopeKey && page.noSearch) continue
             // The FLAT listing, not the grouped view: grouping hides variants
             // behind a menu row, and search skips menu rows — so searching for a
             // variant by name would have found nothing at all.
-            const rows = (root.pages[key].list) ? (root.lists[key] || []) : root.rowsFor(key)
+            const rows = page.list ? (root.lists[key] || []) : root.rowsFor(key)
             for (let i = 0; i < rows.length; i++) {
                 const r = rows[i]
                 // Submenu rows ARE results. They used to be skipped on the
@@ -1188,7 +1420,7 @@ QtObject {
                 const path = [(key === scopeKey) ? "" : root.crumb(key).slice(1).join(" › "),
                               r.group || ""].filter(x => x !== "").join(" › ")
                 out.push({
-                    id: r.id, icon: r.icon, iconFont: r.iconFont || "",
+                    id: r.id, icon: r.icon, iconFont: r.iconFont || "", logo: r.logo || "",
                     title: r.title, kind: r.kind,
                     value: r.value, detail: r.detail, active: r.active === true,
                     font: r.font, pageKey: key,
@@ -1299,12 +1531,16 @@ QtObject {
         // Entering the firewall page re-reads it, so a change made elsewhere
         // (or by the previous visit) is reflected rather than remembered.
         if (key === "security/firewall") root.refreshFirewall()
+        // Both are built on first use, for the launcher; these pages list them.
+        if (root._isSpacePage(key)) { EmojiIndex.ensure(); AppIndex.ensure() }
         if (key === "tools/voice" || key === "tools/voice/model") root.refreshVoice()
         if (key === "security" || key === "security/fingerprints") root.refreshFingerprints()
         // Same reason: the battery panel's own switcher and powerprofilesctl
         // from a terminal both move this behind our back, so the page reads it
         // rather than trusting what it last saw.
         if (key === "system" || key === "system/powerprofile") PowerProfiles.refresh()
+        if (key === "system" || key === "system/power") PowerMenu.refresh()
+        if (key === "system/backup/configs") BackupState.stamp()
         // A screen can be plugged in or out with the menu open, and a change
         // on one screen's page moves another's (arrangement). Re-read without
         // emptying the list first — see refreshMonitors.
@@ -1593,6 +1829,24 @@ QtObject {
         return out
     }
 
+    // The Palette page's three rows. What is in effect is read off the two
+    // listings rather than kept a second time: a palette ticked in one of them
+    // is named on that door, and pywal is in effect when both have landed and
+    // neither has a tick. Until they land no row claims anything.
+    readonly property var _palKeys: ["theme/palette/light", "theme/palette/dark"]
+    function _paletteRow(r) {
+        if (r.kind === "menu") {
+            const on = (root.lists["theme/palette/" + r.id] || []).filter(x => x.active)
+            return on.length ? Object.assign({}, r, { trail: on[0].title }) : r
+        }
+        const on = root._palKeys.every(k => root.lists[k] !== undefined
+                                            && !root.lists[k].some(x => x.active))
+        // The dots only while it is in effect: the cache is then what this
+        // wallpaper yields. Under any other palette it holds that palette.
+        return Object.assign({}, r, { active: on, swatch: on
+            ? [WalColors.background, WalColors.color9, WalColors.foreground].map(c => String(c)) : [] })
+    }
+
     // Re-fetch one listing: after a choice is applied the "current" marker has
     // moved, and the panel stays open on that page to show it.
     function refresh(key) {
@@ -1603,6 +1857,7 @@ QtObject {
     }
 
     function refreshState() {
+        JarvisState.refreshModels()     // at most every 10 min; the Model page's names
         root.refreshFirewall()
         // Cheap (fprintd-list over D-Bus, no authorisation) and the Security
         // row's subtitle is a live count, so it has to be known before the
@@ -1766,6 +2021,7 @@ QtObject {
     // watching the list redraw in it is the entire point of the Fonts page.
     function activate(key, row) {
         if (!row) return false
+        if (root._isSpacePage(key)) return root._spaceActivate(key, row)
 
         // A firewall listing is not a ui-prefs preference: it is a root-only
         // change to the system firewall, so it goes through the password box.
@@ -1817,11 +2073,10 @@ QtObject {
             return false
         }
 
-        // Same as above: the value is assigned here so the tick moves on the
-        // press, and ui-prefs.sh persists it — the dock follows UiConfig.
-        if (row.kind === "choice" && key === "setup/ai/model") {
-            root.setDockPref("AI_MODEL", row.value || row.id)
-            return false
+        if (key.indexOf("setup/ai/agent/") === 0) return root._aiActivate(key, row)
+        if (key === "setup/ai" && row.id === "hide") {
+            root._sh("python3 " + root._q(JarvisState.chat) + " hide")
+            return true
         }
 
         // A sound: ticked on the press, and played so it can be heard.
@@ -1873,7 +2128,15 @@ QtObject {
             // the only thing that moved is which row is in effect, and we are
             // the ones who moved it.
             const cur = root.lists[lk === "" ? key : lk]
-            if (cur) {
+            // One palette is in effect across two listings and the pywal row,
+            // so the tick has to leave the page it was on as well.
+            if (pref === "PALETTE") {
+                const next = Object.assign({}, root.lists)
+                const have = root._palKeys.filter(k => next[k] !== undefined)
+                have.forEach(k => next[k] = next[k].map(r => Object.assign({}, r, { active: r.value === row.value })))
+                root.lists = next
+                have.forEach(k => root._setGrouped(k, root._regroup(k)))
+            } else if (cur) {
                 const lkey = (lk === "") ? key : lk
                 const next = {}
                 for (const k in root.lists) next[k] = root.lists[k]
@@ -2023,9 +2286,6 @@ QtObject {
     // is none of the three reads as the bottom there, so it does here too,
     // and the page never ticks nothing.
     readonly property string dockPosition: UiConfig.dockEdge
-    // Anything but the three known names is Sonnet, so a typo in ui.conf
-    // ticks a real row — and is what chat.py falls back to as well.
-    readonly property string aiModel: ["sonnet", "haiku", "opus"].indexOf(UiConfig.aiModel) >= 0 ? UiConfig.aiModel : "sonnet"
     // 1..30 whole days; anything else in ui.conf shows as the 7 chat.py uses.
     readonly property string aiKeepDays: /^([1-9]|[12][0-9]|30)$/.test(UiConfig.aiKeepDays) ? UiConfig.aiKeepDays : "7"
     // Anything but "advanced" is Basic: a typo never widens what EVE can do.
@@ -2057,8 +2317,8 @@ QtObject {
         if (key === "BAR_HIDDEN") UiConfig.barHidden = val
         if (key === "BAR_STYLE") UiConfig.barStyle = val
         if (key === "BAR_AUTOHIDE") UiConfig.barAutohide = val
+        if (key === "SPACES_ENABLED") UiConfig.spacesEnabled = val
         if (key === "AI_ENABLED") UiConfig.aiEnabled = val
-        if (key === "AI_MODEL") UiConfig.aiModel = val
         if (key === "AI_LEVEL") UiConfig.aiLevel = val
         if (key === "AI_KEEP_DAYS") UiConfig.aiKeepDays = val
         root._sh(root._q(root.scriptDir + "/ui-prefs.sh") + " set " + key + " " + root._q(val))
@@ -2440,7 +2700,11 @@ QtObject {
         // afterwards is right for all five: four end the session, and the
         // fifth leaves nothing to come back to.
         if (path.indexOf("system/power/") === 0) {
-            PowerMenu.run(path.substring("system/power/".length))
+            const act = path.substring("system/power/".length)
+            if (act.indexOf("schedule/action/") === 0)
+                PowerMenu.schedule(act.substring("schedule/action/".length), PowerMenu.minutes)
+            else if (act === "cancel") PowerMenu.cancelSchedule()
+            else PowerMenu.run(act)
             return true
         }
 
@@ -2461,6 +2725,7 @@ QtObject {
         // Ahaan's ask). about-system.sh and hyprland.lua's about-float rule
         // are left in place: nothing calls them now, and they are the way back.
         case "system/about":    AboutState.open(); break
+        case "system/backup/files": return false      // not built yet
 
         case "security/passwd":
             root.changePasswordRequested()

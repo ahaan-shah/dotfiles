@@ -163,7 +163,7 @@ list_items() {
                 ITEMS+=(virtual-machines); LABELS+=("virtual-machines")
             fi
             while read -r n; do ITEMS+=("$n"); LABELS+=("$n"); done < <(manifest_names 70-flatpak)
-            for n in kaggle TinyTeX herdr; do ITEMS+=("$n"); LABELS+=("$n"); done
+            for n in kaggle TinyTeX herdr agy; do ITEMS+=("$n"); LABELS+=("$n"); done
             ;;
     esac
 }
@@ -698,7 +698,7 @@ phase_configs() {
     # plugins are restored from lazy-lock.json (which is why that file is
     # mirrored with it) by phase_apps, which also waits for Mason and the parsers.
     for d in shell lockscreen \
-             kitty cava fastfetch neofetch fum btop mpv yazi gtk-3.0 gtk-4.0 nvim; do
+             kitty cava fastfetch neofetch btop mpv yazi gtk-3.0 gtk-4.0 nvim; do
         deploy_dir "$DOTDIR/$d" "$HOME/.config/$d" || true
     done
 
@@ -811,7 +811,6 @@ phase_configs() {
         sed -i "s#/home/[A-Za-z0-9_.-]\+/#$HOME/#g" "$HOME/.config/neofetch/config.conf"
     fi
     deploy_dir "$DOTDIR/wallpapers"           "$HOME/Pictures/wallpapers" || true
-    deploy_dir "$DOTDIR/spicetify/Themes"     "$HOME/.config/spicetify/Themes" || true
 
     # Remove artefacts the mirror carries that must never reach a live config:
     # a pre-NVIDIA backup of hyprland.lua (Hyprland would not read it, but it is
@@ -1374,6 +1373,19 @@ phase_tools() {
         try_tool "herdr" "curl -fsSL https://herdr.dev/install.sh | sh"
     fi
 
+    # Google's Antigravity CLI: what EVE runs when her agent is Gemini. In no Arch
+    # package, and on no list until 2026-12-22. ChatGPT's (openai-codex) is in
+    # 40-apps.txt; both are extras because EVE's default is Claude. Google's own
+    # script, read that day: no sudo, sha512 checked, puts agy in ~/.local/bin.
+    # Not signed in here: that is Settings, AI, Agent, Gemini.
+    if is_excluded agy; then
+        skip "agy left out at your request"
+    elif [ -x "$HOME/.local/bin/agy" ] || have agy; then
+        skip "agy already installed"
+    else
+        try_tool "agy (Gemini for EVE)" "curl -fsSL https://antigravity.google/cli/install.sh | bash"
+    fi
+
     # Launcher entries that travelled without their program. wwrite, magpie,
     # opentern, spotsie and herdr-app are built from Ahaan's own repos and are
     # in no package and no mirror, so here each would be a launcher row that
@@ -1420,7 +1432,10 @@ phase_eve() {
     if [ "$DRY_RUN" = 0 ] && ! ( cd "$HOME/.config/jarvis" && python3 policy.py selftest ) >/dev/null 2>&1; then
         warn "EVE's secret policy failed its selftest — run: python3 ~/.config/jarvis/policy.py selftest"
     fi
-    ok "EVE in place (run \`claude\` once and log in; nothing else is left)"
+    if [ "$DRY_RUN" = 0 ] && ! ( cd "$HOME/.config/jarvis" && python3 privacy.py selftest ) >/dev/null 2>&1; then
+        warn "EVE's privacy rules failed their selftest — run: python3 ~/.config/jarvis/privacy.py selftest"
+    fi
+    ok "EVE in place (run \`claude\` once and log in; ChatGPT and Gemini sign in from Settings, AI, Agent)"
 }
 
 # ═══════════════════════════════════════════════════════════════════════
@@ -1432,6 +1447,8 @@ phase_usersystemd() {
     run mkdir -p "$ud"
 
     deploy_file "$SCRIPT_DIR/user-systemd/hyprland-session.target" "$ud/hyprland-session.target"
+    # Not enabled: hyprland.lua restarts it at each login (the unit says why).
+    deploy_file "$SCRIPT_DIR/user-systemd/hyprahaan-polkit-agent.service" "$ud/hyprahaan-polkit-agent.service"
 
     if have voxtype; then
         run systemctl --user daemon-reload
@@ -2378,6 +2395,14 @@ phase_verify() {
         if lua5.4 "$SCRIPT_DIR/lib/luastub.lua" "$HOME/.config/hypr/hyprland.lua" >/dev/null 2>&1; then
             chk "hyprland.lua parses cleanly ($(lua5.4 "$SCRIPT_DIR/lib/luastub.lua" \
                  "$HOME/.config/hypr/hyprland.lua" 2>/dev/null | grep -o '[0-9]*$') binds)"
+            # Again with hl.plugin as it is when nothing is loaded. The run
+            # above answers any index, so it passed an ungated hyprbars call
+            # that took the live session from 67 binds to 3.
+            if lua5.4 "$SCRIPT_DIR/lib/luastub.lua" --no-plugins "$HOME/.config/hypr/hyprland.lua" >/dev/null 2>&1; then
+                chk "hyprland.lua also parses with no plugins loaded"
+            else
+                bad "hyprland.lua uses a plugin without checking it is loaded — every bind below that line is lost when it is not (gate it: local p = hl.plugin and hl.plugin.<name>)"
+            fi
         else
             bad "hyprland.lua FAILED to parse — binds would be silently lost"
         fi
@@ -2404,15 +2429,16 @@ phase_verify() {
     # because the file is source in this repo and the one file whose whole
     # purpose is to be read before it is trusted.
     # jarvis/ runs through a filter of its own: chat.py's comments carry an
-    # example path scrubbed to /home/USER, and policy.py is excluded for the same
-    # reason as above, its selftest fixtures being path-shaped on purpose.
+    # example path scrubbed to /home/USER, and policy.py and privacy.py are
+    # excluded for the same reason as above, their selftest fixtures being
+    # path-shaped on purpose. /home/eve is the home INSIDE her sandbox.
     foreign="$( { grep -rhoI --exclude='*.bak*' --exclude='backup_configs.sh' \
                  -E '/home/[A-Za-z0-9_.-]+' \
                  "$HOME/.config"/{hypr,shell,lockscreen,scripts,nvim} \
                  "$HOME/.zshrc" "$HOME/.bashrc" "$HOME/.vimrc" 2>/dev/null
-                 grep -rhI --include='*.py' --exclude='policy.py' '/home/' "$HOME/.config/jarvis" 2>/dev/null \
+                 grep -rhI --include='*.py' --exclude='policy.py' --exclude='privacy.py' '/home/' "$HOME/.config/jarvis" 2>/dev/null \
                  | sed 's/#.*//' | grep -oE '/home/[A-Za-z0-9_.-]+'; } \
-               | sort -u | grep -vx "/home/$USER" || true)"
+               | sort -u | grep -vxE "/home/($USER|eve)" || true)"
     if [ -n "$foreign" ]; then
         bad "deployed configs reference another machine's home: $(echo "$foreign" | tr '\n' ' ')"
     else
@@ -2547,11 +2573,14 @@ phase_verify() {
     # Running, finally — but only worth reporting inside a live session: on a
     # fresh rebuild from a TTY nothing has autostarted yet, and saying so would
     # be noise rather than a finding.
+    check "hyprahaan-polkit-agent.service deployed" "[ -f '$HOME/.config/systemd/user/hyprahaan-polkit-agent.service' ]"
     if [ -n "${HYPRLAND_INSTANCE_SIGNATURE:-}" ]; then
-        if pgrep -f "scripts/polkit-agent.py" >/dev/null 2>&1; then
-            chk "the polkit agent is running in this session"
+        if systemctl --user is-active --quiet hyprahaan-polkit-agent.service; then
+            chk "the polkit agent is running in this session, supervised"
+        elif pgrep -f "scripts/polkit-agent.py" >/dev/null 2>&1; then
+            warn "the polkit agent is running outside its unit, so nothing restarts it if it dies — this session predates the unit; the next login fixes it"
         else
-            warn "the polkit agent is not running — it autostarts from hyprland.lua, so this session predates the change or it died. Start it with: setsid ~/.config/scripts/polkit-agent.py </dev/null >/dev/null 2>&1 &"
+            warn "the polkit agent is not running — start it with: systemctl --user restart hyprahaan-polkit-agent.service, and read journalctl --user -u hyprahaan-polkit-agent"
         fi
     fi
 
@@ -3007,12 +3036,14 @@ phase_verify() {
     # ── EVE ────────────────────────────────────────────────────────────
     # The shell draws EVE's pill whether or not there is anything behind it, so
     # a missing back end shows up only as a pill that never answers.
-    for a in chat.py broker.py policy.py act.py mqueue.py; do
+    for a in chat.py convo.py providers.py sandbox.py relay.py broker.py tools_files.py tools_desktop.py policy.py privacy.py pictures.py docs.py act.py mqueue.py; do
         check "EVE: $a deployed" "[ -f '$HOME/.config/jarvis/$a' ]"
     done
     check "EVE: chat.py executable" "[ -x '$HOME/.config/jarvis/chat.py' ]"
     check "EVE: ~/EVE exists" "[ -d '$HOME/EVE' ]"
     check "EVE: secret policy selftest passes" "cd '$HOME/.config/jarvis' && python3 policy.py selftest"
+    check "EVE: privacy selftest passes" "cd '$HOME/.config/jarvis' && python3 privacy.py selftest"
+    check "EVE: her sandbox starts" "bwrap --unshare-user --unshare-net --ro-bind /usr /usr --symlink usr/lib /lib64 /usr/bin/true"
     check "EVE: the claude CLI is installed" "[ -x '$HOME/.local/bin/claude' ] || command -v claude"
 
     # ── every package the manifests name ───────────────────────────────

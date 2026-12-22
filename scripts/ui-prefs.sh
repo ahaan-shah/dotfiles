@@ -4,7 +4,7 @@
 #
 #   ui-prefs.sh get  <KEY>
 #   ui-prefs.sh set  <KEY> <VALUE> [DETAIL]
-#   ui-prefs.sh list fonts|icons|themes|palettes|browsers|terminals|editors|pdf
+#   ui-prefs.sh list fonts|icons|themes|palettes|palettes-light|palettes-dark|browsers|terminals|editors|pdf
 #
 # KEYS: UI_FONT  ICON_THEME  GTK_THEME  PALETTE  DEFAULT_BROWSER
 #       DEFAULT_TERMINAL  DEFAULT_EDITOR  DEFAULT_PDF
@@ -20,10 +20,12 @@
 #       BAR_AUTOHIDE     (off|on) — on: hidden until the pointer reaches its edge,
 #                        reserving no space (the dock's "Always hide")
 #       AI_ENABLED       (on|off)  — Settings -> AI; off disables EVE entirely
-#       AI_MODEL         (sonnet|haiku|opus) — Settings -> AI -> Model; which
-#                        Claude EVE talks to
-#       AI_LEVEL         (basic|advanced) — Settings -> AI -> EVE's
-#                        capabilities; advanced starts jarvis/broker.py
+#       AI_PROVIDER      (claude|codex|agy) — Settings -> AI -> Agent; who
+#                        EVE runs on
+#       AI_PICK_CLAUDE, AI_PICK_CODEX, AI_PICK_AGY  (model:effort) — each one's
+#                        model, from what its CLI offers
+#       AI_MODEL, AI_LEVEL  from before the providers: AI_MODEL is still the
+#                        fallback for AI_PICK_CLAUDE, AI_LEVEL is unused
 #       AI_KEEP_DAYS     (1..30) — Settings -> AI -> Keep chats for; EVE deletes a
 #                        conversation (transcript and all) unused this many days
 #       AI_FONT          (system | a fontconfig family) — Settings -> AI -> Font;
@@ -66,7 +68,7 @@ CONF="${XDG_CONFIG_HOME:-$HOME/.config}/scripts/ui.conf"
 
 die() { echo "ui-prefs: $*" >&2; exit 1; }
 
-VALID_KEYS="UI_FONT ICON_THEME GTK_THEME PALETTE DEFAULT_BROWSER DEFAULT_TERMINAL DEFAULT_EDITOR DEFAULT_BROWSER_DESKTOP DEFAULT_PDF DOCK_AUTOHIDE DOCK_POSITION DOCK_ENABLED SWITCHER_SPECIAL BAR_POSITION BAR_HIDDEN BAR_STYLE BAR_AUTOHIDE AI_ENABLED AI_MODEL AI_LEVEL AI_KEEP_DAYS AI_FONT NOTIF_DND NOTIF_SOUND NOTIF_SOUND_NAME NOTIF_AUTODISMISS NOTIF_DURATION"
+VALID_KEYS="UI_FONT ICON_THEME GTK_THEME PALETTE DEFAULT_BROWSER DEFAULT_TERMINAL DEFAULT_EDITOR DEFAULT_BROWSER_DESKTOP DEFAULT_PDF DOCK_AUTOHIDE DOCK_POSITION DOCK_ENABLED SWITCHER_SPECIAL BAR_POSITION BAR_HIDDEN BAR_STYLE BAR_AUTOHIDE SPACES_ENABLED AI_ENABLED AI_MODEL AI_PROVIDER AI_PICK_CLAUDE AI_PICK_CODEX AI_PICK_AGY AI_LEVEL AI_KEEP_DAYS AI_FONT NOTIF_DND NOTIF_SOUND NOTIF_SOUND_NAME NOTIF_AUTODISMISS NOTIF_DURATION"
 
 # ── store ────────────────────────────────────────────────────────────────
 
@@ -655,10 +657,20 @@ case "$cmd" in
                 case "$val" in
                     ''|*[!a-z,]*|,*|*,|*,,*) die "bad value for $key: $val" ;;
                 esac ;;
+            SPACES_ENABLED=on|SPACES_ENABLED=off) ;;
+            SPACES_ENABLED=*) die "bad value for $key: $val" ;;
             AI_ENABLED=on|AI_ENABLED=off) ;;
             AI_ENABLED=*) die "bad value for $key: $val" ;;
             AI_MODEL=sonnet|AI_MODEL=haiku|AI_MODEL=opus) ;;
             AI_MODEL=*) die "bad value for $key: $val" ;;
+            AI_PROVIDER=claude|AI_PROVIDER=codex|AI_PROVIDER=agy) ;;
+            AI_PROVIDER=*) die "bad value for $key: $val" ;;
+            # "model:effort". Which there are is the provider's to say and
+            # changes with its updates, so only the shape is checked here;
+            # jarvis/chat.py pick() falls back when one is gone.
+            AI_PICK_*)
+                re='^[A-Za-z0-9._/() -]{1,60}(\[[a-z0-9]+\])?(:[a-z]{1,16})?$'
+                [[ "$val" =~ $re ]] || die "bad value for $key: $val" ;;
             AI_LEVEL=basic|AI_LEVEL=advanced) ;;
             AI_LEVEL=*) die "bad value for $key: $val" ;;
             # Whole days, 1 to 30, no leading zero. jarvis/chat.py re-checks.
@@ -757,18 +769,20 @@ case "$cmd" in
             # what a machine that has never chosen one is running, and that
             # rule lives with the palettes rather than here.
             palettes)  "$(dirname -- "${BASH_SOURCE[0]}")/palette.sh" list ;;
+            palettes-light) "$(dirname -- "${BASH_SOURCE[0]}")/palette.sh" list light ;;
+            palettes-dark)  "$(dirname -- "${BASH_SOURCE[0]}")/palette.sh" list dark ;;
             browsers)  list_browsers  | mark "$(effective DEFAULT_BROWSER)" ;;
             terminals) list_terminals | mark "$(effective DEFAULT_TERMINAL)" ;;
             editors)   list_editors   | mark "$(effective DEFAULT_EDITOR)" ;;
             pdf)       list_pdf_viewers | mark "$(effective DEFAULT_PDF)" ;;
-            *) die "usage: ui-prefs.sh list fonts|ai-fonts|icons|themes|palettes|browsers|terminals|editors|pdf" ;;
+            *) die "usage: ui-prefs.sh list fonts|ai-fonts|icons|themes|palettes|palettes-light|palettes-dark|browsers|terminals|editors|pdf" ;;
         esac
         ;;
 
     *)
         echo "usage: $(basename "$0") get <KEY>" >&2
         echo "       $(basename "$0") set <KEY> <VALUE> [DETAIL]" >&2
-        echo "       $(basename "$0") list fonts|ai-fonts|icons|themes|palettes|browsers|terminals|editors|pdf" >&2
+        echo "       $(basename "$0") list fonts|ai-fonts|icons|themes|palettes|palettes-light|palettes-dark|browsers|terminals|editors|pdf" >&2
         exit 2
         ;;
 esac

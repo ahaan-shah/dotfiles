@@ -1078,11 +1078,12 @@ def volume(a, dry):
     elif "change" in a:
         argv = ["wpctl", "set-volume", "-l", "1.0", sink, _step(a["change"])]
     else:
-        return Result("error", "Volume to what?")
+        argv = None                             # nothing to set: say what it is
     if dry:
         return Result("done", f"[dry] {shlex.join(argv)}")
-    sh(argv)
-    qs_ipc("osd", "volume")
+    if argv:
+        sh(argv)
+        qs_ipc("osd", "volume")
     v = sh(["wpctl", "get-volume", sink]).strip()           # "Volume: 0.40 [MUTED]"
     m = re.search(r"([\d.]+)", v)
     pct = round(float(m.group(1)) * 100) if m else "?"
@@ -1095,11 +1096,12 @@ def brightness(a, dry):
     elif "change" in a:
         val = _step(a["change"])
     else:
-        return Result("error", "Brightness to what?")
+        val = None
     if dry:
         return Result("done", f"[dry] brightnessctl set {val}")
-    sh(["brightnessctl", "-q", "set", val])
-    qs_ipc("osd", "brightness")
+    if val:
+        sh(["brightnessctl", "-q", "set", val])
+        qs_ipc("osd", "brightness")
     cur, mx = sh(["brightnessctl", "get"]).strip(), sh(["brightnessctl", "max"]).strip()
     pct = round(int(cur) * 100 / int(mx)) if cur.isdigit() and mx.isdigit() and int(mx) else "?"
     return Result("done", f"Brightness {pct}%")

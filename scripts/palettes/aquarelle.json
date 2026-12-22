@@ -1,0 +1,30 @@
+{
+  "name": "Aquarelle",
+  "mode": "light",
+  "source": "github.com/itscallssh/omarchy-aquarelle-theme @ 223386f40e6c (MIT)",
+  "wallpaper": "None",
+  "alpha": "100",
+  "special": {
+    "background": "#f1ece2",
+    "foreground": "#2d3440",
+    "cursor": "#2d3440"
+  },
+  "colors": {
+    "color0": "#f1ece2",
+    "color1": "#a8432f",
+    "color2": "#4f6b3a",
+    "color3": "#8a6416",
+    "color4": "#3f6491",
+    "color5": "#8a4f7d",
+    "color6": "#2f6f73",
+    "color7": "#4a5260",
+    "color8": "#7c8087",
+    "color9": "#48668b",
+    "color10": "#62804a",
+    "color11": "#a37a24",
+    "color12": "#5279a8",
+    "color13": "#a2648f",
+    "color14": "#3d868a",
+    "color15": "#151a21"
+  }
+}

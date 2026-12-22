@@ -3,9 +3,10 @@ pragma Singleton
 import QtQuick
 import Quickshell.Io
 
-// 1:1 port of scripts/powermenu.sh's option list + case dispatch — same
-// four actions. Icon glyphs are a separate field (not baked into the label
-// string like the original rofi listing did) so Finder's icon tile can
+// The power actions and their schedule. Began as a 1:1 port of
+// scripts/powermenu.sh's option list + case dispatch. Icon glyphs are a
+// separate field (not baked into the label string like the original rofi
+// listing did) so Finder's icon tile can
 // render them properly — these MDI codepoints are outside the BMP (need a
 // UTF-16 surrogate pair), and Finder previously derived tile icons via
 // title.charAt(0), which only grabs the lead surrogate and renders as a
@@ -26,7 +27,71 @@ QtObject {
         { icon: "󰍃", label: "Logout",    key: "logout" }
     ]
 
+    // What the menu lists: the actions, then the door to the Schedule page,
+    // then the way out of a schedule while there is one. Both surfaces
+    // (SUPER+Escape and Settings -> System) read this, and both turn
+    // "schedule" into a page of their own; the page itself lists `items`.
+    readonly property var menu: root.items.concat(
+        [{ icon: "󰔛", label: "Schedule", key: "schedule" }],
+        root.pending ? [{ icon: "󰅖", key: "cancel",
+                          label: "Cancel " + root.labelOf(root.pending.key).toLowerCase()
+                                 + " at " + root.clock(root.pending.at) }] : [])
+
+    function labelOf(key) {
+        const hit = root.items.find(p => p.key === key)
+        return hit ? hit.label : key
+    }
+    function clock(epoch) { return Qt.formatDateTime(new Date(epoch * 1000), "hh:mm AP") }
+
+    // ── the schedule ──────────────────────────────────────────────────────
+    // null, or { key, at } with `at` in epoch seconds. The timer is
+    // scripts/power-timer.sh, not a Timer here, so it outlives SUPER+K; this
+    // is a copy of its state file, read again whenever a menu opens.
+    property var pending: null
+    // The minutes typed on Settings' Schedule page, for the page after it.
+    property int minutes: 30
+    readonly property int maxMinutes: 1440
+
+    // 0 for anything that is not a whole number of minutes within a day.
+    function parseMinutes(text) {
+        const t = String(text).trim()
+        const n = /^[0-9]+$/.test(t) ? parseInt(t, 10) : 0
+        return n >= 1 && n <= root.maxMinutes ? n : 0
+    }
+
+    // Hardcoded to ~/.config for the reason written under "lock" below.
+    readonly property string _timer: "~/.config/scripts/power-timer.sh"
+
+    function refresh() { statusProc.running = true }
+
+    function schedule(key, mins) {
+        const cmd = root._command(key)
+        if (!cmd || root.parseMinutes(mins) === 0) return
+        const at = Math.floor(Date.now() / 1000) + mins * 60
+        // Detached, both halves: this one has to live for hours.
+        schedProc.command = ["bash", "-c",
+            "setsid " + root._timer + " run \"$@\" </dev/null >/dev/null 2>&1 &",
+            "_", key, String(at), root.labelOf(key)].concat(cmd)
+        schedProc.running = true
+        root.pending = { key: key, at: at }
+    }
+
+    function cancelSchedule() {
+        schedProc.command = ["bash", "-c", root._timer + " cancel"]
+        schedProc.running = true
+        root.pending = null
+    }
+
     function run(key) {
+        const cmd = root._command(key)
+        if (!cmd) return
+        const proc = (key === "sleep" || key === "hibernate") ? sleepProc : runProc
+        proc.command = cmd
+        proc.running = true
+    }
+
+    // The argv for an action, for run() now and for schedule() later.
+    function _command(key) {
         switch (key) {
         case "lock":
             // The same launcher SUPER+L runs, and never a bare
@@ -54,9 +119,7 @@ QtObject {
             // pipe it inherits from us in the two seconds it is alive, so
             // there is nothing for SIGPIPE to land on — same shape as the
             // systemctl calls below.
-            runProc.command = ["bash", "-c", "~/.config/lockscreen/lockscreen-launch.sh"]
-            runProc.running = true
-            break
+            return ["bash", "-c", "~/.config/lockscreen/lockscreen-launch.sh"]
         case "hibernate":
             // Suspend-to-disk. Set up 2026-08-26: a 20G /swapfile plus the
             // resume hook and resume=/resume_offset= on the cmdline, because
@@ -68,10 +131,8 @@ QtObject {
             // for hibernate too, so hypridle's before_sleep_cmd runs and
             // inhibit_sleep=3 holds the inhibitor until the session is really
             // locked — the machine cannot write the image while still unlocked.
-            sleepProc.command = ["bash", "-c",
+            return ["bash", "-c",
                 "~/.config/scripts/ensure-hypridle.sh; systemctl hibernate"]
-            sleepProc.running = true
-            break
         case "sleep":
             // ensure-hypridle.sh, not an inline respawn. hypridle is what runs
             // before_sleep_cmd (raising the lockscreen) and what holds the
@@ -82,30 +143,40 @@ QtObject {
             // a Quickshell Process hands its child a pipe, so that hypridle
             // was killed by SIGPIPE as soon as this command exited, taking its
             // inhibitor with it. See ensure-hypridle.sh.
-            sleepProc.command = ["bash", "-c",
+            return ["bash", "-c",
                 "~/.config/scripts/ensure-hypridle.sh; systemctl suspend"]
-            sleepProc.running = true
-            break
         case "shutdown":
-            runProc.command = ["systemctl", "poweroff"]
-            runProc.running = true
-            break
+            return ["systemctl", "poweroff"]
         case "reboot":
-            runProc.command = ["systemctl", "reboot"]
-            runProc.running = true
-            break
+            return ["systemctl", "reboot"]
         case "logout":
-            runProc.command = ["bash", "-c",
+            return ["bash", "-c",
                 "if [ \"$XDG_CURRENT_DESKTOP\" = \"Hyprland\" ]; then " +
                 "hyprctl dispatch 'hl.dsp.exit()'; " +
                 "elif [ \"$DESKTOP_SESSION\" = \"plasma\" ]; then " +
                 "qdbus org.kde.ksmserver /KSMServer logout 0 0 0; " +
                 "else pkill -KILL -u \"$USER\"; fi"]
-            runProc.running = true
-            break
         }
+        return null
     }
 
     property var runProc: Process { id: runProc; running: false }
     property var sleepProc: Process { id: sleepProc; running: false }
+    property var schedProc: Process { id: schedProc; running: false }
+    property var statusProc: Process {
+        id: statusProc
+        running: true
+        command: ["bash", "-c", root._timer + " status"]
+        stdout: StdioCollector {
+            id: statusOut
+            onStreamFinished: {
+                const f = statusOut.text.trim().split(" ")
+                const at = parseInt(f[1], 10)
+                const next = f.length >= 2 && at * 1000 > Date.now() ? { key: f[0], at: at } : null
+                // Assigned only on a change: a new object with the same
+                // contents still rebuilds the list and drops the selection.
+                if (JSON.stringify(next) !== JSON.stringify(root.pending)) root.pending = next
+            }
+        }
+    }
 }

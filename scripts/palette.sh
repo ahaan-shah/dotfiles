@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# palette.sh  {list|current|apply <name>|wallpaper-changed <path>}
+# palette.sh  {list [light|dark]|current|apply <name>|wallpaper-changed <path>}
 #
 # The colour scheme every surface on this desktop follows. Settings → Theme →
 # Palette is the front end; this is all of the behaviour.
@@ -51,6 +51,15 @@
 # palette — i.e. everything this machine has ever run — all sixteen slots are
 # arbitrary image colours already, color1 included.
 #
+# Nine light ones are not from that set (2026-12-22): omarchy ships five light
+# themes and Ahaan wanted more, "subtle lights, not too bright in my face". Four
+# are community omarchy themes, five are ours; each file's "source" says which.
+# Same slots. The community ones were read as DATA from a pinned commit, hex
+# values only; no theme repo was cloned or run.
+#
+# "mode" decides which page of the menu a palette is on, so every file needs it.
+# It must agree with _is_light below, which is what the browser and neovim use.
+#
 # Adding a palette is adding a file to palettes/, the same shape as an agent
 # collector: nothing here or in Settings.qml holds a list of theme names.
 set -euo pipefail
@@ -96,10 +105,15 @@ current() {
 # `detail` carries three hexes, background/accent/foreground, and the settings
 # panel draws them as dots. That is data and not a drawing decision: which
 # three roles a palette is previewed by is a fact about this desktop's palette
-# (ground, selection, text), and a list of 22 theme names with no colour in it
+# (ground, selection, text), and a list of theme names with no colour in it
 # is the same list-of-smudges problem the Fonts page solves by drawing each
 # family in its own face.
+#
+# `list light` / `list dark` are the menu's two pages: that mode's files and no
+# pywal row, which is a row of its own one level up (Settings.qml). Plain `list`
+# is still everything.
 list() {
+    local mode="${1:-}"
     local cur; cur="$(current)"
     local bg accent fg
 
@@ -112,7 +126,9 @@ list() {
     # pywal would produce from this image is not knowable without running it,
     # so the row shows nothing rather than something false. Every other row
     # states its own colours and is never in this position.
-    if [ "$cur" = "$PYWAL" ]; then
+    if [ -n "$mode" ]; then
+        :
+    elif [ "$cur" = "$PYWAL" ]; then
         bg="$(_cache_color special background '#1a1a1a')"
         accent="$(_cache_color colors color9 '#888888')"
         fg="$(_cache_color special foreground '#cccccc')"
@@ -125,7 +141,8 @@ list() {
     # One jq over every file rather than one per palette: 22 processes to draw
     # a menu is a menu that opens slowly. input_filename is what keeps the
     # value (the file's stem) attached to its own row.
-    jq -r --arg cur "$cur" '
+    jq -r --arg cur "$cur" --arg mode "$mode" '
+        select($mode == "" or .mode == $mode) |
         [ (input_filename | sub(".*/";"") | sub("\\.json$";"")),
           .name,
           (.special.background + "," + .colors.color9 + "," + .special.foreground)
@@ -330,7 +347,11 @@ wallpaper_changed() {
 }
 
 case "${1:-}" in
-    list)    list ;;
+    list)
+        case "${2:-}" in
+            ""|light|dark) list "${2:-}" ;;
+            *) die "usage: palette.sh list [light|dark]" ;;
+        esac ;;
     current) current; echo ;;
     # Light/dark alone, from whatever the cache holds — for install.sh, which
     # primes pywal with `wal -i` directly and so never reaches fanout().
@@ -340,7 +361,7 @@ case "${1:-}" in
              [ $# -ge 2 ] || die "usage: palette.sh wallpaper-changed <path>"
              wallpaper_changed "$2" ;;
     *)
-        echo "usage: $(basename "$0") list" >&2
+        echo "usage: $(basename "$0") list [light|dark]" >&2
         echo "       $(basename "$0") current" >&2
         echo "       $(basename "$0") color-scheme" >&2
         echo "       $(basename "$0") apply <name>" >&2

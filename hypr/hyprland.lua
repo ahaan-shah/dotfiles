@@ -447,7 +447,14 @@ local fileManager = "filefinder"
 -- One hl.on(...) block holds all of them; order is preserved.
 hl.on("hyprland.start", function()
     -- D-Bus / systemd environment MUST come before the session target
-    hl.exec_cmd("dbus-update-activation-environment --systemd --all && systemctl --user start hyprland-session.target")
+    --
+    -- The polkit agent is the last link of the same chain because it needs that
+    -- environment: it relaunches the shell when a prompt arrives with the shell
+    -- hidden. RESTART, not start, and not `enable`: this user has linger on, so
+    -- the user manager and its units outlive a logout, and an agent left from
+    -- the last login is registered for a session that is gone. `;` rather than
+    -- `&&`: a target that failed must not also cost every password prompt.
+    hl.exec_cmd("dbus-update-activation-environment --systemd --all && systemctl --user start hyprland-session.target; systemctl --user restart --no-block hyprahaan-polkit-agent.service")
 
     hl.exec_cmd("/usr/lib/gvfsd")
     hl.exec_cmd("/usr/lib/gvfsd-fuse $XDG_RUNTIME_DIR/gvfs -f")
@@ -474,7 +481,11 @@ hl.on("hyprland.start", function()
     -- drew its own Qt5 dialog, which matched nothing else on this desktop;
     -- this one has no UI of its own and hands every request to finder's
     -- password box instead. See scripts/polkit-agent.py.
-    hl.exec_cmd("~/.config/scripts/polkit-agent.py")
+    --
+    -- Started by the first line of this block since 2026-12-22, as the user
+    -- unit hyprahaan-polkit-agent.service (install/user-systemd/). Run from
+    -- here, nothing brought it back if it died, and a dead agent has no
+    -- symptom but callers that wait for ever.
     hl.exec_cmd("~/.config/scripts/battery_notify.sh")
     -- always come up with the mic MUTED, whatever mute state
     -- wireplumber restores from the last session (see scripts/micmute-led.sh)
@@ -650,6 +661,8 @@ hl.animation({ leaf = "specialWorkspaceOut",enabled = true, speed = spd("WIN_ANI
 -- below. Exercised on 0.57.1; the running 0.56.2 binary contains both names, but
 -- was not tried. If it is ever refused, the only symptom is that slower fade.
 pcall(hl.layer_rule, { match = { namespace = "^macswitcher$" }, no_anim = true })
+-- The spaces drawer slides itself in; a layer fade on top would be two motions.
+pcall(hl.layer_rule, { match = { namespace = "^quickshell-spaces$" }, no_anim = true })
 
 
 ------------------------------------------------------------------
@@ -733,26 +746,23 @@ hl.bind("ALT + S", hl.dsp.exec_cmd("echo \"open:default\" | socat - UNIX-CONNECT
 -- under $HOME via fd's own defaults, see FileSearch.qml)
 -- desc: Opens file search
 hl.bind("ALT + F", hl.dsp.exec_cmd("echo \"open:filesearch\" | socat - UNIX-CONNECT:/tmp/finder.sock"))
--- EVE (shell/Jarvis.qml), Claude in a pill (since 2026-10-20; it was a local
--- planner before). SUPER+SPACE starts a new conversation; there is no bind
--- for carrying on the current one (SUPER+ALT+SPACE was removed 2026-11-13,
--- Ahaan: "redundant and confusing"). Down in the pill lists the
--- conversations to switch between, or a reply left on the bar's orb can be
--- reopened with a click. While she is busy the pill still opens,
--- and what is sent waits its turn.
+-- EVE, Claude in the bar's centre island (since 2026-10-20; it was a local
+-- planner before, and a floating pill until 2026-12-22). SUPER+SPACE opens
+-- her panel on a new conversation; Down there lists the older ones to go
+-- into. While she is busy it still opens, and what is sent waits its turn.
 -- desc: Asks EVE (Claude), new conversation
 hl.bind(mainMod .. " + SPACE", hl.dsp.exec_cmd("qs -p ~/.config/shell ipc call jarvis fresh"))
--- Talk to EVE: the same pill in a new conversation, with voxtype listening and
+-- Talk to EVE: the same panel in a new conversation, with voxtype listening and
 -- typing into it. Enter stops and sends; SUPER+A again stops, so the words can
 -- be read and edited first; Esc drops the lot (2026-11-05, Ahaan: "directly
 -- talk into claude"). The key was free; see the note on SUPER + A further down.
 -- desc: Talks to EVE (voice), new conversation
 hl.bind(mainMod .. " + A", hl.dsp.exec_cmd("qs -p ~/.config/shell ipc call jarvis voice"))
--- Clicking the orb in the bar, from the keyboard (2026-11-05, Ahaan: to see her
--- response). `peek` is the very function the orb's TapHandler calls, so the two
--- cannot drift: it brings back a parked or resting reply, shows or hides the
--- card during a run, and does nothing when there is no orb.
--- desc: Shows or hides EVE's response
+-- The current chat, open or shut (2026-12-22, Ahaan: "supershiftA opens the
+-- current chat"): its last reply with the reply box, also when nothing is in
+-- the bar or the shell was restarted. Until then `peek` was only the orb's
+-- click, and did nothing without an orb.
+-- desc: Opens or closes the current EVE chat
 hl.bind(mainMod .. " + SHIFT + A", hl.dsp.exec_cmd("qs -p ~/.config/shell ipc call jarvis peek"))
 -- The text selected anywhere (Wayland's primary selection; the clipboard if
 -- nothing is selected) goes to a new EVE conversation as an attachment, so
@@ -838,13 +848,46 @@ end)
 
 -- Switch / move-to workspaces with mainMod + [0-9].
 -- A loop replaces the 20 repetitive bind lines. key 0 maps to workspace 10.
+--
+-- In a space (shell/SpacesState.qml, 2026-12-22) the other workspaces are out of
+-- sight, so the number is an app instead: SUPER+3 is the third name on the bar.
+-- The shell does that part, over the launcher's socket, because the order is
+-- the bar's. SUPER+SHIFT+3 there puts the window out on workspace 3 and stays.
+-- A space is a plain workspace seen on its own, so its id says nothing; the
+-- shell leaves "1" in this file while you are in one. Read at press time, so it
+-- survives a config reload.
+local function in_space()
+    local f = io.open((os.getenv("XDG_RUNTIME_DIR") or "/tmp") .. "/hyprahaan-space", "r")
+    if not f then return false end
+    local on = f:read(1) == "1"
+    f:close()
+    return on
+end
+local function space_key(what)
+    hl.dispatch(hl.dsp.exec_cmd("echo space:" .. what .. " | socat - UNIX-CONNECT:/tmp/finder.sock"))
+end
+local function to_workspace(i)
+    return function()
+        if in_space() then space_key(i) else hl.dispatch(hl.dsp.focus({ workspace = i })) end
+    end
+end
+local function window_to_workspace(i)
+    return function() hl.dispatch(hl.dsp.window.move({ workspace = i, follow = not in_space() })) end
+end
 for i = 1, 10 do
     local key = i % 10 -- 10 -> "0"
     -- desc: Switches to workspace
-    hl.bind(mainMod .. " + " .. key,         hl.dsp.focus({ workspace = i }))
+    hl.bind(mainMod .. " + " .. key,         to_workspace(i))
     -- desc: Moves the window to workspace
-    hl.bind(mainMod .. " + SHIFT + " .. key, hl.dsp.window.move({ workspace = i }))
+    hl.bind(mainMod .. " + SHIFT + " .. key, window_to_workspace(i))
 end
+
+-- Ahaan's pick, 2026-12-22: an easy one for the drawer, a three-key one to
+-- leave. Both do nothing with spaces off, and the second nothing on Home.
+-- desc: Opens or closes the spaces sidebar
+hl.bind("SUPER + H",         hl.dsp.exec_cmd("echo \"space:toggle\" | socat - UNIX-CONNECT:/tmp/finder.sock"))
+-- desc: Leaves the space, back to Home
+hl.bind("SUPER + SHIFT + H", hl.dsp.exec_cmd("echo \"space:home\" | socat - UNIX-CONNECT:/tmp/finder.sock"))
 
 -- Special workspace (scratchpad)
 -- desc: Toggles the scratchpad workspace
@@ -857,11 +900,39 @@ hl.bind(mainMod .. " + SHIFT + S", hl.dsp.window.move({ workspace = "special:mag
 -- desc: Sends the window to the scratchpad without following it
 hl.bind("SUPER + X", hl.dsp.window.move({ workspace = "special:magic", follow = false }))
 
--- Scroll through workspaces with mainMod + scroll
--- desc: Next workspace
-hl.bind(mainMod .. " + mouse_down", hl.dsp.focus({ workspace = "e+1" }))
--- desc: Previous workspace
-hl.bind(mainMod .. " + mouse_up",   hl.dsp.focus({ workspace = "e-1" }))
+-- Scroll through workspaces with mainMod + scroll: the ones in use, wrapping.
+-- In a space, its apps. (It was "e+1" / "e-1", which is this without the wrap;
+-- the function came with an earlier shape of spaces and the wrap was kept.)
+local function stepOccupied(step)
+    if in_space() then space_key(step > 0 and "next" or "prev") return end
+    local seen, ids = {}, {}
+    local okWs, ws = pcall(hl.get_active_workspace)
+    local here = okWs and ws and tonumber(ws.id) or 0
+    local okList, list = pcall(hl.get_workspaces)
+    for _, w in ipairs(okList and type(list) == "table" and list or {}) do
+        local wid = tonumber(w.id) or 0
+        if wid > 0 and not seen[wid]
+           and (wid == here or (tonumber(w.windows) or 0) > 0) then
+            seen[wid] = true
+            ids[#ids + 1] = wid
+        end
+    end
+    table.sort(ids)
+    for i, wid in ipairs(ids) do
+        if wid == here then
+            hl.dispatch(hl.dsp.focus({ workspace = ids[(i - 1 + step) % #ids + 1] }))
+            return
+        end
+    end
+end
+-- desc: Next workspace in use
+hl.bind(mainMod .. " + mouse_down", function()
+    stepOccupied(1)
+end)
+-- desc: Previous workspace in use
+hl.bind(mainMod .. " + mouse_up", function()
+    stepOccupied(-1)
+end)
 
 -- SUPER+Tab walks 1..(highest occupied + 1), empty ones included, wrapping
 -- at both ends: every workspace in use, the gaps between them, and one fresh
@@ -878,7 +949,9 @@ hl.bind(mainMod .. " + mouse_up",   hl.dsp.focus({ workspace = "e-1" }))
 -- Specials have negative ids and are skipped. Capped at 10, the last
 -- workspace the number keys reach. Off-range (on a special, or on an id past
 -- the top) restarts at 1 going forward, at the top going back.
+-- In a space, its apps instead.
 local function cycleWorkspace(step)
+    if in_space() then space_key(step > 0 and "next" or "prev") return end
     local highest = 0
     local okList, list = pcall(hl.get_workspaces)
     if okList and type(list) == "table" then
@@ -899,10 +972,17 @@ local function cycleWorkspace(step)
     end
     hl.dispatch(hl.dsp.focus({ workspace = nextId }))
 end
+-- Over three lines each because list-keybinds.sh reads the line after
+-- "function()" as the action. On one line it read the next bind's desc instead,
+-- and the Keybindings page showed SUPER+SHIFT+Tab as "-- Macswitcher".
 -- desc: Next workspace (1 to highest occupied + 1, wraps)
-hl.bind(mainMod .. " + Tab",         function() cycleWorkspace(1)  end)
+hl.bind(mainMod .. " + Tab", function()
+    cycleWorkspace(1)
+end)
 -- desc: Previous workspace (1 to highest occupied + 1, wraps)
-hl.bind(mainMod .. " + SHIFT + Tab", function() cycleWorkspace(-1) end)
+hl.bind(mainMod .. " + SHIFT + Tab", function()
+    cycleWorkspace(-1)
+end)
 
 -- Macswitcher
 -- desc: Next window in the switcher

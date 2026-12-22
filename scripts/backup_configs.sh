@@ -104,7 +104,6 @@ sync "$HOME/.config/kitty"       "$DOTDIR/kitty"
 sync "$HOME/.config/cava"        "$DOTDIR/cava"
 sync "$HOME/.config/fastfetch"   "$DOTDIR/fastfetch"
 sync "$HOME/.config/neofetch"    "$DOTDIR/neofetch"
-sync "$HOME/.config/fum"         "$DOTDIR/fum"
 # btop.conf is part of the desktop — F12 is bound to it in hyprland.lua — and
 # install.sh already tries to deploy ~/.config/btop, so without this line a
 # fresh machine silently got stock btop settings.
@@ -153,7 +152,6 @@ copy "$HOME/.bashrc"                  "$DOTDIR/shellrc/.bashrc"
 copy "$HOME/.vimrc"                   "$DOTDIR/shellrc/.vimrc"
 copy "$HOME/.config/starship.toml"    "$DOTDIR/starship/starship.toml"
 copy "$HOME/.config/mimeapps.list"    "$DOTDIR/mimeapps.list"
-sync "$HOME/.config/spicetify/Themes/pywaldynamic" "$DOTDIR/spicetify/Themes/pywaldynamic"
 
 # ---------------- WHAT THIS DESKTOP IS SHOWING ----------------
 # State, not config, but it is what "the same desktop" looks like on arrival: the
@@ -344,12 +342,12 @@ echo "Personal-data scan clean."
 # values, not the words themselves, so the many legitimate mentions of
 # "password" in the wifi panel's own code do not trip it.
 echo
-# policy.py is EVE's own secret scanner, so it holds key-header regexes and fake
+# policy.py and privacy.py are EVE's own secret scanners, so they hold key-header regexes and fake
 # credentials as selftest fixtures, and every one of them matches here. Same
 # reasoning as $SELF above: a scanner cannot scan itself. Excluded by name from
 # this one scan only; the personal-data scan above still covers it. Without this
 # the backup has refused to complete since f26bf01 (2026-11-03).
-hits=$(grep -rIE --exclude-dir=.git --exclude=policy.py \
+hits=$(grep -rIE --exclude-dir=.git --exclude=policy.py --exclude=privacy.py \
         -e '(psk|password|passwd|api[_-]?key|secret|token)[[:space:]]*=[[:space:]]*["'"'"']?[A-Za-z0-9/+_.-]{8,}' \
         -e 'BEGIN [A-Z ]*PRIVATE KEY' \
         -e '\b(ghp|gho|ghs|sk|xoxb|xoxp)-[A-Za-z0-9]{16,}' \

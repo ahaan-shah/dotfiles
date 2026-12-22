@@ -21,7 +21,7 @@ t "hyprland: binds loaded (>=70; luastub counts 79)"   '[ "$(hyprctl binds | gre
 t "hyprland: colours generated"     'python3 -c "import json,os;assert len(json.load(open(os.path.expanduser(\"~/.cache/wal/colors.json\")))[\"colors\"])==16"'
 t "shell: one quickshell running"   '[ "$(pgrep -cx quickshell)" -ge 1 ]'
 t "shell: ipc answers"              'qs -c "$HOME/.config/shell" ipc show | grep -q jarvis || qs -p "$HOME/.config/shell" ipc show | grep -q jarvis'
-t "polkit agent running"            'pgrep -f scripts/polkit-agent.py'
+t "polkit agent running"            'systemctl --user is-active hyprahaan-polkit-agent.service'
 t "hypridle running"                'pgrep -x hypridle'
 t "portal answers"                  'busctl --user status org.freedesktop.portal.Desktop'
 t "keyring: secret store works"     'printf s3 | secret-tool store --label=t a b && [ "$(secret-tool lookup a b)" = s3 ]'
@@ -62,7 +62,7 @@ t "pywal is built whatever was left out" 'command -v wal'
 for p in $(left aur) $(left extras); do
     case "$p" in
         virtual-machines) t "left out: VMs" '! command -v virsh' ;;
-        kaggle|herdr) t "left out: $p" "! command -v $p" ;;
+        kaggle|herdr|agy) t "left out: $p" "! command -v $p" ;;
         TinyTeX) t "left out: TinyTeX" '[ ! -d ~/.TinyTeX ]' ;;
         org.*) t "left out: $p" "! flatpak list --app --columns=application 2>/dev/null | grep -q $p" ;;
         *) t "left out: $p" "! pacman -Q $p" ;;
@@ -71,12 +71,12 @@ done
 if said extras; then
 t "steam/discord/signal/obs present" 'command -v steam discord signal-desktop obs'
 t "jasp flatpak"                    'flatpak list --app --columns=application | grep -q JASP'
-t "kaggle/herdr/tinytex"            'command -v kaggle herdr pdflatex'
+t "kaggle/herdr/agy/tinytex"        'command -v kaggle herdr agy pdflatex'
 fi
-t "controls remain whatever was left out" 'for c in mpv imv papers wiremix bluetui impala playerctl; do command -v $c || exit 1; done'
+t "controls remain whatever was left out" 'for c in mpv imv wiremix bluetui impala playerctl; do command -v $c || exit 1; done'
 t "EVE: chat.py runs"               'cd ~/.config/jarvis && python3 -c "import chat" '
 t "EVE: claude CLI"                 'claude --version'
-t "EVE: broker lists its tools"     'cd ~/.config/jarvis && printf %s "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/list\"}" | timeout 8 python3 broker.py 2>/dev/null | grep -q search_text'
+t "EVE: broker has its tools"       'cd ~/.config/jarvis && python3 -c "import broker, tools_files, tools_desktop as t; assert {\"read\", \"desktop\", \"bash\"} <= set(broker.TOOLS)"'
 t "EVE: agents collectors"          '~/.config/scripts/agent-usage-update.sh; ls ~/.local/state/hyprahaan/agents/usage | grep -q claude'
 t "shell rc: zsh is the login shell" '[ "$(getent passwd $USER | cut -d: -f7)" = /usr/bin/zsh ]'
 t "zsh loads clean"                 '[ "$(zsh -ic exit 2>&1 | grep -c "not found")" = 0 ]'

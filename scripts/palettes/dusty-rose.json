@@ -1,0 +1,30 @@
+{
+  "name": "Dusty Rose",
+  "mode": "light",
+  "source": "hyprahaan, 2026-12-22",
+  "wallpaper": "None",
+  "alpha": "100",
+  "special": {
+    "background": "#ece0dd",
+    "foreground": "#40302f",
+    "cursor": "#40302f"
+  },
+  "colors": {
+    "color0": "#ece0dd",
+    "color1": "#9c4046",
+    "color2": "#55673f",
+    "color3": "#80591f",
+    "color4": "#4f6080",
+    "color5": "#85506f",
+    "color6": "#40676a",
+    "color7": "#5f4a49",
+    "color8": "#92807d",
+    "color9": "#9a6065",
+    "color10": "#64774e",
+    "color11": "#916a30",
+    "color12": "#60718f",
+    "color13": "#95607f",
+    "color14": "#50787a",
+    "color15": "#302423"
+  }
+}

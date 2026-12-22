@@ -11,6 +11,32 @@ import Quickshell.Io
 Item {
     id: root
 
+    // For EVE (jarvis/tools_desktop.py `session`), 2026-12-22: PowerMenu is
+    // the one list of what Sleep or Shutdown runs, so she asks it. She shows
+    // Ahaan a card before run or schedule; her raw `ipc` refuses both.
+    IpcHandler {
+        target: "power"
+        function run(key: string): string {
+            if (!PowerMenu.items.some(p => p.key === key)) return "No such action."
+            PowerMenu.run(key)
+            return ""
+        }
+        function schedule(key: string, minutes: int): string {
+            if (!PowerMenu.items.some(p => p.key === key) || PowerMenu.parseMinutes(minutes) === 0) return "No such action."
+            PowerMenu.schedule(key, minutes)
+            return PowerMenu.labelOf(key) + " at " + PowerMenu.clock(PowerMenu.pending.at) + "."
+        }
+        function cancel(): string {
+            if (!PowerMenu.pending) return "Nothing is scheduled."
+            PowerMenu.cancelSchedule()
+            return "Cancelled."
+        }
+        function status(): string {
+            const p = PowerMenu.pending
+            return p && p.at * 1000 > Date.now() ? PowerMenu.labelOf(p.key) + " at " + PowerMenu.clock(p.at) + "." : "Nothing is scheduled."
+        }
+    }
+
     property int screenWidth: 1920
     property int screenHeight: 1080
 
@@ -42,6 +68,12 @@ Item {
     property bool pendingEve: false
     property string query: ""
     property int selectedIndex: 0
+    // Where the power menu is: "" its own list, "minutes" once Schedule is
+    // opened, "action" once a time is picked. Two steps and not one page, so
+    // that Enter after typing a number moves on instead of scheduling whatever
+    // row happened to be selected.
+    property string powerStep: ""
+    property int powerMinutes: 0
     property var displayResults: []   // unified row list, see _rebuild()
 
     // One height for every row in the list, taken from the tallest kind the
@@ -80,6 +112,12 @@ Item {
         "filesearch":    "Search files…"
     })
 
+    readonly property string placeholder: root.mode !== "powermenu" || root.powerStep === ""
+            ? (root._placeholders[root.mode] || "")
+        : root.powerStep === "minutes" ? "Minutes from now…"
+        : "In " + root._minutesText(root.powerMinutes) + "…"
+    function _minutesText(n) { return n === 1 ? "1 minute" : n + " minutes" }
+
     // ── Open / close ─────────────────────────────────────────────────
     // The modes anything may ask for over the socket. password and fingerprint
     // are deliberately absent: both are raised from inside this file once
@@ -102,12 +140,14 @@ Item {
             return
         }
         if (root.shown && root.mode === m) { close(); return }
+        SpacesState.drop()
         // There is no longer anything to measure here. Four consts used to
         // capture what was on screen BEFORE the mode changed — the size the
         // next card grew out of — and both halves of that morph are gone:
         // neither direction between the launcher box and the settings card
         // animates any more. See the settings branch below.
         root.mode = m
+        root.powerStep = ""
         root.query = ""
         root.selectedIndex = 0
         root.displayResults = []
@@ -124,7 +164,7 @@ Item {
         // on open (type-to-filter OR scroll, per explicit request) rather
         // than starting blank like default-mode app search does.
         if (m === "powerprofiles") { PowerProfiles.refresh(); root._rebuild() }
-        if (m === "powermenu") root._rebuild()
+        if (m === "powermenu") { PowerMenu.refresh(); root._rebuild() }
         if (m === "settings") {
             settingsPanel.reset()
             // The box-becomes-card morph is gone from this direction.
@@ -172,6 +212,13 @@ Item {
         root.close()
     }
 
+    property string editRow: ""
+    Timer {
+        id: editTimer
+        interval: 60
+        onTriggered: if (root.shown && root.settingsMode) settingsPanel.beginEdit(root.editRow)
+    }
+
     Timer {
         id: inputFocusTimer
         interval: 10
@@ -193,6 +240,7 @@ Item {
                 const cmd = data.trim()
                 if (cmd.startsWith("open:")) root.openMode(cmd.slice(5))
                 else if (cmd === "close") root.close()
+                else if (cmd.startsWith("space:")) SpacesState.key(cmd.slice(6))
                 // The polkit agent announcing a waiting request. The id is
                 // all that travels on this socket — anything running as this
                 // user can write here, so the request itself is fetched from
@@ -238,8 +286,14 @@ Item {
             return
         }
         if (root.mode === "powermenu") {
+            if (root.powerStep === "minutes") {
+                // Only the box: presets were here for an hour and Ahaan had
+                // them out. activate() reads the number on Enter.
+                root.displayResults = []
+                return
+            }
             const q = root.query.toLowerCase()
-            root.displayResults = PowerMenu.items
+            root.displayResults = (root.powerStep === "action" ? PowerMenu.items : PowerMenu.menu)
                 .filter(p => !q || p.label.toLowerCase().includes(q))
                 .map(p => ({ kind: "powermenuitem", emojiGlyph: p.icon, title: p.label, subtitle: "", data: p }))
             return
@@ -325,6 +379,21 @@ Item {
         target: PowerProfiles
         function onCurrentChanged() { if (root.mode === "powerprofiles") root._rebuild() }
     }
+    // And for the schedule's state file, which adds or drops the Cancel row.
+    Connections {
+        target: PowerMenu
+        function onPendingChanged() {
+            if (root.shown && root.mode === "powermenu" && root.powerStep === "") root._rebuild()
+        }
+    }
+
+    // Between the power menu's pages. _rebuild() by hand because an already
+    // empty query does not change, and so would not trigger one.
+    function _powerGo(step) {
+        root.powerStep = step
+        root.query = ""
+        root._rebuild()
+    }
 
     function _combineDefault() {
         const q = root.query
@@ -376,6 +445,14 @@ Item {
 
     // ── Activation ────────────────────────────────────────────────────
     function activate(index) {
+        // The minutes box has no rows. Not a number of minutes: stay put.
+        if (root.mode === "powermenu" && root.powerStep === "minutes") {
+            const mins = PowerMenu.parseMinutes(root.query)
+            if (mins === 0) return
+            root.powerMinutes = mins
+            root._powerGo("action")
+            return
+        }
         const r = root.displayResults[index]
         if (!r) return
         switch (r.kind) {
@@ -415,7 +492,11 @@ Item {
                 PowerProfiles.set(r.data.value)
                 break
             case "powermenuitem":
-                PowerMenu.run(r.data.key)
+                // Schedule opens a page, so it returns and the card stays up.
+                if (root.powerStep === "action") PowerMenu.schedule(r.data.key, root.powerMinutes)
+                else if (r.data.key === "schedule") { root._powerGo("minutes"); return }
+                else if (r.data.key === "cancel") PowerMenu.cancelSchedule()
+                else PowerMenu.run(r.data.key)
                 break
         }
         root.close()
@@ -486,7 +567,13 @@ Item {
         // SettingsPanel handles every key itself, including Escape (which backs
         // out of a page before it closes the menu).
         if (root.settingsMode || root.passwordMode || root.fingerprintMode) return
-        if (event.key === Qt.Key_Escape) { root.close(); event.accepted = true }
+        if (event.key === Qt.Key_Escape) {
+            // One page back inside Schedule, as in the settings menu.
+            if (root.mode === "powermenu" && root.powerStep !== "")
+                root._powerGo(root.powerStep === "action" ? "minutes" : "")
+            else root.close()
+            event.accepted = true
+        }
         else if (event.key === Qt.Key_Down) { root.moveSelection(1); event.accepted = true }
         else if (event.key === Qt.Key_Up) { root.moveSelection(-1); event.accepted = true }
         // Return is deliberately NOT handled here — see input.onAccepted.
@@ -619,7 +706,7 @@ Item {
 
                     Text {
                         anchors.fill: parent
-                        text: root._placeholders[root.mode] || ""
+                        text: root.placeholder
                         color: Theme.dimmer
                         font: input.font
                         verticalAlignment: Text.AlignVCenter
@@ -838,6 +925,7 @@ Item {
                                     // number would have failed.
                                     width: rowContent.width - Theme.iconSlot - rowContent.spacing
                                            - (tickSlot.visible ? tickSlot.width + rowContent.spacing : 0)
+                                           - (nestSlot.visible ? nestSlot.width + rowContent.spacing : 0)
                                     // 1, the settings card's gap between a
                                     // label and its second line. Default
                                     // spacing is 0, which set the two solid.
@@ -897,6 +985,23 @@ Item {
                                         color: Theme.accent
                                         font.family: root.uiFont
                                         font.pixelSize: 15
+                                    }
+                                }
+
+                                // The settings card's ›, for the one row here
+                                // that opens a page: the power menu's Schedule.
+                                Item {
+                                    id: nestSlot
+                                    visible: rowDelegate.modelData.kind === "powermenuitem"
+                                             && rowDelegate.modelData.data.key === "schedule"
+                                    width: 8; height: 16
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    Text {
+                                        anchors.centerIn: parent
+                                        text: "›"
+                                        color: Theme.dimmer
+                                        font.family: root.uiFont
+                                        font.pixelSize: 16
                                     }
                                 }
                             }
@@ -1153,6 +1258,17 @@ Item {
 
     Connections {
         target: Settings
+        // The spaces drawer opening the menu on a space's page, or the menu
+        // moving itself there after "New space". Not through openMode when it
+        // is already up: a second open is how that function closes.
+        function onPageRequested(key, edit) {
+            if (!(root.shown && root.settingsMode)) root.openMode("settings")
+            settingsPanel.jumpTo(key, true)
+            Settings.ensure(key)
+            // After openMode's focus timer (10 ms), which would otherwise take
+            // the keyboard back to the search line.
+            if (edit !== "") { root.editRow = edit; editTimer.restart() }
+        }
         function onAuthRequired(reason, command) {
             root.pendingVerify = ""
             root.mode = "password"

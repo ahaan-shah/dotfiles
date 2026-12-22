@@ -178,39 +178,6 @@ Scope {
     // re-run when a checkbox changes.
     function modOn(id) { return UiConfig.barHiddenList.indexOf(id) < 0 }
 
-    // ── the order windows were opened in, for the tasks module ────────
-    // Ahaan: "Dont rearrange the appicons, let them be in order of opened".
-    // hyprctl's client list is NOT that order: raising a window moves it in
-    // the list, so the row reshuffled on every click. Hyprland reports no
-    // open time, so the bar keeps its own: each address gets the next number
-    // the first time it is seen, and the list is sorted by it. Windows that
-    // were already open when the shell started are numbered by pid, which is
-    // launch order for separate apps. A plain object mutated in place, so
-    // numbering a new window does not re-run the bindings that read it.
-    //
-    // Scrolling layout (Ahaan, 2026-11-13: "ordered based on the order i have
-    // them in the workspace"): there the strip IS the order, so tiled windows
-    // sort by position, left column to right and top to bottom within a
-    // column; floating windows follow, in open order. Scrolling the strip
-    // shifts every x equally, so the order does not move with it. Tiling and
-    // floating keep open order, which Ahaan likes there.
-    readonly property var _openSeq: ({ n: 0, of: {} })
-    function openOrder(list) {
-        const seq = root._openSeq
-        const fresh = list.filter(w => seq.of[(w.address || "").toLowerCase()] === undefined)
-                          .sort((a, b) => (a.pid || 0) - (b.pid || 0))
-        for (let i = 0; i < fresh.length; i++)
-            seq.of[(fresh[i].address || "").toLowerCase()] = ++seq.n
-        const opened = (a, b) => seq.of[(a.address || "").toLowerCase()]
-                               - seq.of[(b.address || "").toLowerCase()]
-        if (WindowTracker.layout !== "scrolling") return list.slice().sort(opened)
-        return list.slice().sort((a, b) => {
-            if (!!a.floating !== !!b.floating) return a.floating ? 1 : -1
-            if (a.floating) return opened(a, b)
-            return (a.x - b.x) || (a.y - b.y) || opened(a, b)
-        })
-    }
-
     // An axis-aligned outline with its corners rounded, as an SVG path for
     // PathSvg. pts are [x, y] in a CLOCKWISE (screen) order; each corner
     // is convex (radius rv) where the outline turns right and concave (rc)
@@ -326,15 +293,16 @@ Scope {
     Timer { id: barGrace; interval: 1000 }
     readonly property bool barBusy: root.batVisible || root.netVisible || root.btVisible
         || root.audVisible || root.agentVisible || root.dispVisible || root.tsVisible
+        || SpacesState.open
         || TodoState.open || GitaState.open || CalendarState.open || RemindersState.open || NotesState.open
-        // EVE: her card, and the orb in FLIGHT — not the orb sitting in its
-        // slot. That one can stay for hours now (a reply clicked away rests
+        // EVE: her card, not the orb sitting in its slot. That one can stay for hours now (a reply clicked away rests
         // there, JarvisState.resting; so does a run hidden while she thinks),
         // and holding the bar out under Always hide that long is the bar
         // being in the way. The reply landing expands the card, which brings
         // the bar back for it.
-        || MusicState.open || NotifState.open || JarvisState.expanded || JarvisState.phase === "launch"
+        || MusicState.open || NotifState.open || JarvisState.expanded
         || RemindersState.announceAmount > 0.01 || NotifState.announceAmount > 0.01
+        || BackupState.shown || BackupState.announceAmount > 0.01
     readonly property bool barShown: !barAuto || barHover || barGrace.running || barBusy
     // Shown, it reserves its zone, so the windows on that side shrink out of
     // its way and grow back when it hides (Ahaan: "that side of the app
@@ -790,17 +758,25 @@ Scope {
                || NotifState.open || NotesState.open
     }
 
+    Binding {
+        target: PanelLayer; property: "dropdown"
+        value: root.batVisible || root.netVisible || root.btVisible || root.audVisible
+               || root.agentVisible || root.dispVisible || root.tsVisible
+    }
+
     function closePanels() {
         root.batVisible = false;
         root.netVisible = false; root.btVisible = false; root.audVisible = false;
         root.agentVisible = false; root.dispVisible = false; root.tsVisible = false;
+        SpacesState.close();
     }
     function panelOpen(which) {
         return which === "bat" ? root.batVisible : which === "net" ? root.netVisible
              : which === "bt"  ? root.btVisible  : which === "aud" ? root.audVisible
              : which === "agent" ? root.agentVisible
              : which === "disp" ? root.dispVisible
-             : which === "ts" ? root.tsVisible : false;
+             : which === "ts" ? root.tsVisible
+             : which === "spaces" ? SpacesState.open : false;
     }
     function togglePanel(which) {
         var wasOpen = root.panelOpen(which);
@@ -813,6 +789,13 @@ Scope {
         else if (which === "agent") root.agentVisible = true;
         else if (which === "disp") root.dispVisible = true;
         else if (which === "ts") root.tsVisible = true;
+        else if (which === "spaces") SpacesState.show();
+    }
+    // The drawer's key (SpacesState.key): through here, so whatever else is
+    // open closes first, as on a click.
+    Connections {
+        target: SpacesState
+        function onToggleAsked() { root.togglePanel("spaces") }
     }
 
     //========================================================================//
@@ -2886,6 +2869,17 @@ Scope {
         }
     }
 
+    // scripts/config-backup.sh saying how far it has got. Nothing here starts a
+    // backup (BackupState.start has why).
+    IpcHandler {
+        target: "backup"
+        function step(from: int, to: int, label: string): void { BackupState.step(from, to, label); }
+        function done(kind: string, detail: string): void { BackupState.done(kind, detail); }
+        function state(): string {
+            return (BackupState.running ? "running" : BackupState.result || "idle") + " " + Math.round(BackupState.pct) + " " + BackupState.text;
+        }
+    }
+
     // The Tailscale dropdown without a mouse, as for display.
     IpcHandler {
         target: "tailscale"
@@ -3304,6 +3298,9 @@ Scope {
         // at their defaults, so the other two islands are exactly what they
         // were.
         property alias belowData: below.data
+        // Drawn over the row AND the grown area: EVE's orb, which flies from
+        // one to the other (eveFly).
+        property alias overData: over.data
         property real extraW: 0
         property real extraH: 0
         // The row's own height. The islands are placed by THIS (y = 22 - rowH/2)
@@ -3420,6 +3417,7 @@ Scope {
         // One row on a top bar, one column on a side bar: a GridLayout with
         // no limit along its flow is either, and every module in it keeps
         // its place in the order.
+        Item { id: over; anchors.fill: parent; z: 6 }
         GridLayout {
             id: rowInner
             // Above the flush patches below, which are declared after it and
@@ -3613,6 +3611,50 @@ Scope {
     //========================================================================//
     //  THE BAR (one per monitor)                                             //
     //========================================================================//
+    // Its reserved space, on its own, invisible and untouchable: the bar's
+    // window is unmapped under a fullscreen window (PanelLayer), and the tiled
+    // windows behind would have grown into its place and jumped back after.
+    // waybar "exclusive": true, except under Always hide, where the bar
+    // overlays the windows as the dock does and reserves nothing.
+    Variants {
+        model: Quickshell.screens
+        delegate: PanelWindow {
+            id: barHolder
+            required property var modelData
+            screen: modelData
+            color: "transparent"
+            anchors { top: true; bottom: root.barVert
+                      left: root.barPos !== "right"; right: root.barPos !== "left" }
+            implicitWidth: 1; implicitHeight: 1
+            exclusiveZone: root.barReserves ? root.barZone : 0
+            mask: Region {}
+            WlrLayershell.layer: WlrLayer.Bottom
+            WlrLayershell.namespace: "quickshell-barzone"
+        }
+    }
+    // And a pixel on Overlay while the config backup drops over a fullscreen
+    // window. With nothing on Overlay Hyprland takes the fullscreen window for
+    // the only thing on screen and stops drawing the rest, though `hyprctl
+    // layers` still says the bar is there at alpha 1 (2026-12-22, seen as a drop
+    // that vanished 0.4 s in, once the settings card had faded). Every other
+    // panel has a surface of its own up there; this drop is drawn by the bar.
+    Variants {
+        model: Quickshell.screens
+        delegate: PanelWindow {
+            id: barKeeper
+            required property var modelData
+            screen: modelData
+            visible: PanelLayer.covered(Hyprland.monitorFor(barKeeper.modelData))
+                     && (BackupState.shown || BackupState.announceAmount > 0.01)
+            color: "transparent"
+            anchors { top: true; left: true }
+            implicitWidth: 1; implicitHeight: 1
+            exclusionMode: ExclusionMode.Ignore
+            mask: Region {}
+            WlrLayershell.layer: WlrLayer.Overlay
+            WlrLayershell.namespace: "quickshell-barkeeper"
+        }
+    }
     Variants {
         model: Quickshell.screens
         delegate: PanelWindow {
@@ -3621,6 +3663,9 @@ Scope {
             screen: modelData
 
             color: "transparent"                 // window#waybar { all:unset }
+            // Not while a fullscreen window covers it, unless something opens
+            // from it: PanelLayer.qml has why.
+            visible: !PanelLayer.covered(Hyprland.monitorFor(bar.modelData)) || PanelLayer.busy
             // Three edges: the one the bar is on and the two either side of
             // it, so the zone below is reserved on that edge. A side bar's
             // surface is the WHOLE screen wide (implicitWidth below) and
@@ -3668,9 +3713,10 @@ Scope {
             // "expand the island a lot more ... so i can actually read").
             readonly property int jarvisRoom: (bar.screen ? bar.screen.height : 810) - zone - 16
             implicitHeight: zone + jarvisRoom
-            // waybar "exclusive": true — except under Always hide, where the
-            // bar overlays the windows as the dock does and reserves nothing.
-            exclusiveZone: root.barReserves ? zone : 0
+            // The zone itself is barHolder's to reserve, above, so that this
+            // window can come and go. Ignore: placed from the screen's edge,
+            // not from the holder's.
+            exclusionMode: ExclusionMode.Ignore
             // Hidden (Always hide), only a 2 px line on the edge takes input —
             // the pointer reaching it is what brings the bar back — and the
             // centre island is out of the mask: Region measures the item
@@ -3713,7 +3759,7 @@ Scope {
                 // Rises with the island at once (an island opaque over a 0.9
                 // strip would show as a darker patch) and eases back down
                 // after it has gone, so the whole strip settles together.
-                readonly property real wantA: Math.max(root.barGround, centerIsland.groundColor.a)
+                readonly property real wantA: Math.max(root.barGround, centerIsland.groundColor.a, SpacesState.open ? 1 : 0)
                 property real groundA: root.barGround
                 onWantAChanged: {
                     if (wantA >= groundA) { stripEase.stop(); groundA = wantA }
@@ -3747,15 +3793,140 @@ Scope {
                 x: root.barPos === "right" ? bar.width - root.barInset - width : root.barInset
                 y: root.barVert ? root.barInset : root.barInset + (root.barStrip - rowH) / 2   // the row stays at y 5-39, however tall the island grows
 
+                // Into a space and back: what the row holds changes, and comes
+                // in from the left as the drawer does.
+                property real swap: 1
+                readonly property real swapX: (swap - 1) * 14
+                NumberAnimation { id: swapIn; target: leftIsland; property: "swap"; from: 0; to: 1; duration: 320; easing.type: Easing.OutCubic }
+                Connections { target: SpacesState; function onSlotChanged() { swapIn.restart() } }
+
                 // "󰣇" → the settings menu (2026-10-26, Ahaan). It opened the
                 // notification center until that moved into the centre island
                 // (SUPER+SHIFT+N). The launcher owns the menu and listens on
                 // its socket, the same door ALT+S and SUPER+Return use.
+                //
+                // With spaces on (2026-12-22) the left click is the spaces
+                // drawer, open and shut, and the menu is the right click (and
+                // the drawer's gear). Off, both are the menu.
                 BarLabel {
                     id: setLbl
                     text: "󰣇"
                     visible: root.modOn("settings")
-                    onLeftClicked: Quickshell.execDetached(["sh", "-c", "echo open:settings | socat - UNIX-CONNECT:/tmp/finder.sock"])
+                    function menu() { Quickshell.execDetached(["sh", "-c", "echo open:settings | socat - UNIX-CONNECT:/tmp/finder.sock"]) }
+                    onLeftClicked: SpacesState.enabled ? root.togglePanel("spaces") : menu()
+                    onRightClicked: menu()
+                }
+
+                // ── in a space: its emoji and its apps, by name ───────────
+                // Ahaan, 2026-12-22: "the bar morphs to just show the apps in
+                // that space and other workspaces go away so its like im
+                // focused in". So in a space the numbers and the icons below
+                // are gone and this and tabsBox stand in their place; on Home
+                // these two are gone and the row is what it always was. A side
+                // bar is 31 px across, no room for a word: there the names
+                // are the icons.
+                //
+                // Not a BarLabel: that centres a lone glyph on its measured
+                // ink, and for a colour emoji the measurement is not where the
+                // picture is, so the rocket stood 4 px above the row.
+                Text {
+                    id: spaceLbl
+                    text: SpacesState.current ? SpacesState.current.emoji : ""
+                    visible: root.modOn("workspaces") && text !== ""
+                    opacity: leftIsland.swap; transform: Translate { x: leftIsland.swapX }
+                    Layout.alignment: Qt.AlignCenter
+                    Layout.preferredWidth: root.barVert ? 26 : 24
+                    Layout.preferredHeight: root.barVert ? root.barPitch : 20
+                    horizontalAlignment: Text.AlignHCenter
+                    verticalAlignment: Text.AlignVCenter
+                    font.family: root.fontFamily
+                    font.pixelSize: root.fontSize
+                    MouseArea {
+                        anchors.fill: parent
+                        onClicked: root.togglePanel("spaces")
+                        onWheel: w => SpacesState.step(w.angleDelta.y > 0 ? -1 : 1)
+                    }
+                }
+                Item {
+                    id: tabsBox
+                    visible: SpacesState.current !== null && !root.barVert
+                             && (root.modOn("workspaces") || root.modOn("apps"))
+                    opacity: leftIsland.swap; transform: Translate { x: leftIsland.swapX }
+                    Layout.alignment: Qt.AlignCenter
+                    // Up to the centre island, as tasksBox. Past that the
+                    // longest names are cut first, to the width at which they
+                    // all fit, so a short one stays whole.
+                    readonly property real room: (bar.width - centerIsland.rowW) / 2 - 10 - root.barInset - 14
+                                                 - tasksBox.lenOf(setLbl) - tasksBox.lenOf(spaceLbl)
+                    readonly property real cap: {
+                        void tabRep.count
+                        const w = []
+                        for (let k = 0; k < tabRep.count; k++) { const it = tabRep.itemAt(k); if (it) w.push(it.implicitWidth) }
+                        w.sort((a, b) => a - b)
+                        let left = room
+                        for (let k = 0; k < w.length; k++) {
+                            const share = left / (w.length - k)
+                            if (w[k] > share) return Math.floor(share)
+                            left -= w[k]
+                        }
+                        return 10000
+                    }
+                    implicitWidth: tabsRow.visible ? tabsRow.width : emptyLbl.implicitWidth
+                    implicitHeight: 20
+                    Row {
+                        id: tabsRow
+                        visible: tabRep.count > 0
+                        height: parent.height
+                        Repeater {
+                            id: tabRep
+                            model: SpacesState.tabs
+                            delegate: Text {
+                                required property var modelData
+                                text: modelData.name
+                                textFormat: Text.PlainText
+                                width: Math.min(implicitWidth, tabsBox.cap)
+                                height: tabsRow.height
+                                leftPadding: 8; rightPadding: 8
+                                elide: Text.ElideRight
+                                verticalAlignment: Text.AlignVCenter
+                                font.family: root.fontFamily
+                                font.pixelSize: root.fontSize
+                                color: modelData.address === SpacesState.activeTab ? root.col7 : root.colText
+                                Behavior on color { ColorAnimation { duration: 100; easing.type: Easing.InOutQuad } }
+                                MouseArea {
+                                    anchors.fill: parent
+                                    cursorShape: Qt.PointingHandCursor
+                                    onClicked: SpacesState.goTab(parent.modelData.address)
+                                }
+                            }
+                        }
+                    }
+                    // Nothing open: which space this is.
+                    Text {
+                        id: emptyLbl
+                        visible: !tabsRow.visible
+                        text: SpacesState.current ? SpacesState.current.name : ""
+                        textFormat: Text.PlainText
+                        height: parent.height
+                        leftPadding: 8; rightPadding: 8
+                        verticalAlignment: Text.AlignVCenter
+                        font.family: root.fontFamily
+                        font.pixelSize: root.fontSize
+                        color: Theme.alpha(root.colText, 0.5)
+                    }
+                    // taskMark's line, under the focused name.
+                    Rectangle {
+                        id: tabMark
+                        readonly property int at: SpacesState.tabs.findIndex(t => t.address === SpacesState.activeTab)
+                        readonly property Item cell: at >= 0 && at < tabRep.count ? tabRep.itemAt(at) : null
+                        width: 10; height: 2; radius: 1
+                        color: Theme.accent
+                        x: cell ? cell.x + (cell.width - width) / 2 : x
+                        y: 22
+                        opacity: cell ? 1 : 0
+                        Behavior on x { enabled: tabMark.opacity > 0.5; NumberAnimation { duration: 280; easing.type: Easing.OutCubic } }
+                        Behavior on opacity { NumberAnimation { duration: 160 } }
+                    }
                 }
 
                 // hyprland/workspaces  (persistent 1..4, click to activate)
@@ -3763,7 +3934,8 @@ Scope {
                 // one row (as many columns as workspaces) on top.
                 Grid {
                     id: wsRow
-                    visible: root.modOn("workspaces")
+                    visible: root.modOn("workspaces") && !SpacesState.current
+                    opacity: leftIsland.swap; transform: Translate { x: leftIsland.swapX }
                     Layout.alignment: Qt.AlignCenter
                     columns: root.barVert ? 1 : Math.max(1, ids.length)
                     leftPadding: root.barVert ? 0 : 5; rightPadding: root.barVert ? 0 : 5   // #workspaces { padding:0 5px }
@@ -3852,7 +4024,8 @@ Scope {
                 // Along the bar on a top bar the same way.
                 Item {
                     id: tasksBox
-                    visible: root.modOn("apps") && tasks.rows.length > 0
+                    visible: root.modOn("apps") && tasks.rows.length > 0 && (!SpacesState.current || root.barVert)
+                    opacity: leftIsland.swap; transform: Translate { x: leftIsland.swapX }
                     Layout.alignment: Qt.AlignCenter
                     readonly property bool vert: root.barVert
                     readonly property int count: tasks.rows.length
@@ -3869,7 +4042,7 @@ Scope {
                     readonly property real room: {
                         const centreStart = vert ? (bar.height - centerIsland.rowH) / 2
                                                  : (bar.width - centerIsland.rowW) / 2
-                        return centreStart - 10 - root.barInset - 14 - lenOf(setLbl) - lenOf(wsRow)
+                        return centreStart - 10 - root.barInset - 14 - lenOf(setLbl) - lenOf(spaceLbl) - lenOf(wsRow)
                     }
                     readonly property real fullLen: count * pitch - tasks.spacing + pads
                     readonly property bool overflow: fullLen > room
@@ -3927,7 +4100,7 @@ Scope {
 
                     // ── the dock's model, not a focus-first list ──────────
                     // Every window on the focused workspace in the order it
-                    // was OPENED (root.openOrder), with the accent line on the focused
+                    // was OPENED (WindowTracker.openOrder), with the accent line on the focused
                     // one — the dock's shape. The first cut put the focused app
                     // first and the rest after it, so a click reshuffled the
                     // row under the pointer (Ahaan: "app icon clicks are
@@ -3940,7 +4113,7 @@ Scope {
                     // went nowhere. Now the row is rebuilt only when the set
                     // of windows actually changes.
                     readonly property int wsId: Hyprland.focusedWorkspace ? Hyprland.focusedWorkspace.id : -999
-                    readonly property string sig: root.openOrder(WindowTracker.windowList)
+                    readonly property string sig: WindowTracker.openOrder(WindowTracker.windowList)
                         .filter(w => w.workspaceId === tasks.wsId)
                         .map(w => (w.address || "").toLowerCase() + "|" + (w.class || ""))
                         .join(",")
@@ -4042,7 +4215,8 @@ Scope {
                 // and one app icon plus its "+" — never by its current width,
                 // which depends on this and would make a loop.
                 readonly property real leftFloor: !leftIsland.shown ? 0
-                    : root.barInset + 14 + tasksBox.lenOf(setLbl) + tasksBox.lenOf(wsRow)
+                    : root.barInset + 14 + tasksBox.lenOf(setLbl) + tasksBox.lenOf(wsRow) + tasksBox.lenOf(spaceLbl)
+                      + (tabsBox.visible ? 120 : 0)
                       + (tasksBox.visible ? Math.min(tasksBox.fullLen, tasksBox.pitch - tasks.spacing + tasksBox.pads + tasksBox.plusLen) : 0)
                 readonly property real rightLen: rightIsland.shown ? root.barInset + rightIsland.width : 0
                 readonly property real rowRoom: 2 * (bar.width / 2 - Math.max(leftFloor, rightLen) - 10)
@@ -4079,12 +4253,15 @@ Scope {
                 // for the reply box (JarvisCard.inputRoom). They are out here
                 // because the box is on another surface (jarvisCatch), and it
                 // must go exactly as the card goes.
-                readonly property real cardOpacity: Math.max(0, (ex - 0.35) / 0.65) * fade
+                // Two parts since 2026-12-22: `fade` is the content's alone,
+                // so the header (JarvisCard.head) holds still through a swap.
+                readonly property real cardOpacity: Math.max(0, (ex - 0.35) / 0.65)
                 // The box's opacity: the card's, except that stepping through
                 // the replies (keepBox) does not fade it with the card.
                 property bool keepBox: false
-                readonly property real boxOpacity: Math.max(0, (ex - 0.35) / 0.65) * (keepBox ? 1 : fade)
-                readonly property bool replyBoxUp: !!shownCard && shownCard.kind === "reply" && !shownCard.streaming
+                readonly property real boxOpacity: cardOpacity * (keepBox ? 1 : fade)
+                readonly property bool replyBoxUp: !!shownCard
+                    && (shownCard.kind === "home" || (shownCard.kind === "reply" && !shownCard.streaming))
                 property bool fadingOut: false
                 property var pendingCard: null
                 // The ANSWER is the exception (Ahaan, same day, after trying
@@ -4102,7 +4279,7 @@ Scope {
                         // the card cross-fades and the island glides to the
                         // new size, as for any other change of card, with
                         // the reply box held in place on its own surface.
-                        if (JarvisState.browsing && shownCard && shownCard.kind === "reply" && ex > 0.5) {
+                        if (JarvisState.browsing && shownCard && (shownCard.kind === "reply" || shownCard.kind === "home") && ex > 0.5) {
                             keepBox = true
                             jMs = 260
                             pendingCard = c
@@ -4129,8 +4306,35 @@ Scope {
                 }
                 Connections {
                     target: JarvisState
-                    function onCardChanged() { if (JarvisState.card) centerIsland.cardIn(JarvisState.card) }
+                    function onCardChanged() {
+                        const c = JarvisState.card
+                        if (!c) return
+                        centerIsland.eveHome = c.kind === "home"
+                        centerIsland.cardIn(c)
+                    }
                 }
+                // ── her way between the bar and the card (2026-12-22) ───────
+                // `fly` is 0 in the bar's slot and 1 on the card. Out is slower
+                // than the island's own 300 ms, so she floats after it; back is
+                // exactly the island's time and curve, because an island that
+                // shrank faster would leave her over the desktop.
+                property real fly: 0
+                readonly property bool eveOut: JarvisState.expanded
+                onEveOutChanged: {
+                    flyAnim.stop()
+                    flyAnim.to = eveOut ? 1 : 0
+                    flyAnim.duration = eveOut ? 520 : 300
+                    flyAnim.easing.type = eveOut ? Easing.InOutCubic : Easing.OutCubic
+                    flyAnim.start()
+                }
+                NumberAnimation { id: flyAnim; target: centerIsland; property: "fly" }
+                // Which place on the card: the home card's middle (0) or beside
+                // her name (1). It keeps the last card's while the island
+                // closes, so she leaves from where she was, and it only glides
+                // while she is out: sending from the home card is the trip.
+                property bool eveHome: false
+                property real dockT: eveHome ? 0 : 1
+                Behavior on dockT { enabled: centerIsland.fly > 0.001; NumberAnimation { duration: 420; easing.type: Easing.InOutCubic } }
                 // "Max expand till the calendar dropdown": the dropdown is the
                 // calendar's own island now, so a card grows as far as the
                 // calendar does (it was the dropdown's bottom edge, which sat
@@ -4146,8 +4350,10 @@ Scope {
                 // 640, from 760 (2026-12-19, JarvisCard's redesign): at 760 a
                 // line ran ~85 characters, past the 60-75 that read easily;
                 // 640 less the card's 20 px insets is ~75 at 15 px.
-                readonly property bool reading: !!shownCard && (shownCard.kind === "reply"
-                    || (shownCard.kind === "approve" && !!(shownCard.peekImage || shownCard.peekText)))
+                // Every card since 2026-12-22, the thinking words and a plain
+                // yes / no too: her place is at the card's left edge, and a
+                // narrower card moved her 90 px as the answer landed.
+                readonly property bool reading: !!shownCard && !big
                 // Its floor is 150 px above the screen's bottom: Ahaan marked
                 // the limit on a screenshot ("let the max open be till here"),
                 // ~660 of the 810-point-tall screen, level with the agents
@@ -4198,6 +4404,10 @@ Scope {
                                  NotifState.width * NotifState.amount,
                                  // Notes: todo's width, a page tall.
                                  Math.min(760, bar.width - 160) * NotesState.amount,
+                                 // The backup's drop has a width of its own on every
+                                 // bar: with nothing playing the clock row is narrower
+                                 // than its line of text.
+                                 BackupState.announceW * BackupState.announceAmount,
                                  // An announcement drops under the clock on a top bar, as
                                  // wide as the clock row, so it never needed width here.
                                  // Beside a side bar's column there IS no row width — it
@@ -4214,6 +4424,7 @@ Scope {
                                  MusicState.wantHeight * MusicState.amount,
                                  NotifState.wantHeight * NotifState.amount,
                                  NotesState.wantHeight * NotesState.amount,
+                                 BackupState.announceH * BackupState.announceAmount,
                                  NotifState.announceH * NotifState.announceAmount)
                 Component.onCompleted: {
                     JarvisState.island = centerIsland; TodoState.island = centerIsland; GitaState.island = centerIsland
@@ -4238,6 +4449,8 @@ Scope {
                         r: centerIsland.shownCard
                         maxHeight: centerIsland.maxExtra
                         opacity: centerIsland.cardOpacity
+                        fade: centerIsland.fade
+                        headT: centerIsland.dockT
                     },
                     // A reminder coming due, announced (RemindersState.announce
                     // has why): its text under a bell that wobbles left to
@@ -4284,6 +4497,8 @@ Scope {
                             }
                         }
                     },
+                    // The config backup, from Settings -> System -> Backup.
+                    BackupDrop { anchors.fill: parent; fontSize: root.fontSize },
                     // A notification arriving (NotifState.announce): the same
                     // drop, with a still dot where the reminder's bell swings,
                     // so the two read apart at a glance (Ahaan, 2026-10-26).
@@ -4334,6 +4549,47 @@ Scope {
                     }
                 ]
 
+                overData: Item {
+                    id: eveFly
+                    // From the slot's middle to the card's, both in the island's
+                    // own coordinates and both live: the slot closes up behind
+                    // her and the island widens while she is on her way.
+                    readonly property real t: centerIsland.fly
+                    readonly property real k: centerIsland.dockT
+                    function mix(a, b, f) { return a + (b - a) * f }
+                    readonly property real sx: jarvisSlot.parent.x + jarvisSlot.x + jarvisSlot.width / 2
+                    readonly property real sy: jarvisSlot.parent.y + jarvisSlot.y + jarvisSlot.height / 2
+                    // Left first, then up: straight across, she came in over
+                    // her own name and covered it as she landed.
+                    readonly property real dx: centerIsland.areaX - centerIsland.x + mix(jcard.homeDock.x, jcard.headDock.x, 1 - Math.pow(1 - k, 3))
+                    readonly property real dy: centerIsland.areaY - centerIsland.y + mix(jcard.homeDock.y, jcard.headDock.y, k)
+                    width: mix(16, mix(jcard.homeOrb, jcard.headOrb, k), t)
+                    height: width
+                    // Whole device pixels at the panel's scale of 2.
+                    x: Math.round((mix(sx, dx, t) - width / 2) * 2) / 2
+                    y: Math.round((mix(sy, dy, t) - height / 2) * 2) / 2
+                    visible: JarvisState.orbVisible || t > 0.001
+                    // With nothing of hers in the bar she comes out of it, and
+                    // goes back into it, rather than starting as a dot there.
+                    opacity: JarvisState.orbVisible ? 1 : Math.min(1, t * 2.5)
+                    JarvisOrb {
+                        headSize: eveFly.width
+                        visible: eveFly.visible
+                        mood: JarvisState.prompting ? JarvisState.homeMood : JarvisState.mood
+                        hold: flyAnim.running && centerIsland.eveOut
+                        lively: centerIsland.eveOut         // glancing about only while you talk
+                    }
+                    // Poking the orb: dismisses a card, or — while she works —
+                    // peeks at what she is doing, or brings back a reply that
+                    // was clicked away (it rests in the bar, JarvisState.resting).
+                    // Right click interrupts the turn, like Esc in Claude Code
+                    // (JarvisState.interrupt), and once she has answered it
+                    // clears her from the bar. Not on the home card, which has
+                    // no turn of its own. The margin is the slot she sits in.
+                    TapHandler { enabled: !JarvisState.prompting; margin: 5; onTapped: JarvisState.orbClicked() }
+                    TapHandler { enabled: !JarvisState.prompting; margin: 5; acceptedButtons: Qt.RightButton; onTapped: JarvisState.interrupt() }
+                }
+
                 // Due reminders, the furthest left (Ahaan, 2026-10-24: "to the
                 // left of the day date and time … left of the eve thing too").
                 // This is what a reminder coming due looks like now; it was a
@@ -4383,34 +4639,18 @@ Scope {
                     onRightClicked: RemindersState.toggleDue()
                 }
 
-                // The orb's slot, ahead of the clock. Zero wide until jarvis is
-                // working; it opens the moment the pill is sent, so the island
-                // is already widening while the orb is in the air, and the
-                // flight lands on wherever the slot has got to by then.
+                // The orb's slot, ahead of the clock. Only the room for her:
+                // the orb is eveFly, above. Zero wide until there is something
+                // of hers to come back to and while she is out on the card.
                 Item {
                     id: jarvisSlot
-                    property real openAmount: (JarvisState.phase === "launch" || JarvisState.orbVisible) ? 1 : 0
+                    property real openAmount: JarvisState.orbVisible && !JarvisState.expanded ? 1 : 0
                     Behavior on openAmount { NumberAnimation { duration: 260; easing.type: Easing.OutCubic } }
                     implicitHeight: 20
                     // Opens along the bar, like everything else in it.
                     Layout.preferredWidth: root.barVert ? 26 : 26 * openAmount
                     Layout.preferredHeight: root.barVert ? 26 * openAmount : 20
                     Layout.alignment: Qt.AlignCenter
-                    JarvisOrb {
-                        anchors.centerIn: parent
-                        headSize: 16
-                        mood: JarvisState.mood
-                        visible: JarvisState.orbVisible
-                    }
-                    // Poking the orb: dismisses a card, or — while she works —
-                    // peeks at what she is doing, or brings back a reply that
-                    // was clicked away (it rests here, JarvisState.resting).
-                    // Right click interrupts the turn, like Esc in Claude Code
-                    // (JarvisState.interrupt), and once she has answered it
-                    // clears her from the bar.
-                    TapHandler { onTapped: JarvisState.orbClicked() }
-                    TapHandler { acceptedButtons: Qt.RightButton; onTapped: JarvisState.interrupt() }
-                    Component.onCompleted: JarvisState.slot = jarvisSlot
                 }
 
                 // ── tasks: the todo list's button (2026-10-31) ──────────────
@@ -5538,7 +5778,7 @@ Scope {
         color: "transparent"
         anchors { top: true; left: true; right: true; bottom: true }
         exclusionMode: ExclusionMode.Ignore
-        WlrLayershell.layer: WlrLayer.Top
+        WlrLayershell.layer: PanelLayer.layer
         WlrLayershell.namespace: "quickshell-jarvis"
         // OnDemand, NOT Exclusive. Hyprland sends every pointer event to a
         // layer surface holding EXCLUSIVE keyboard focus, whatever its input
@@ -5568,7 +5808,7 @@ Scope {
         // behind. Almost always that window was the pill you just sent from,
         // and the card is in plain view, so a click or Esc hands it back.
         readonly property var jc: JarvisState.card
-        readonly property bool replying: !!jc && jc.kind === "reply" && !jc.streaming
+        readonly property bool replying: !!jc && (jc.kind === "home" || (jc.kind === "reply" && !jc.streaming))
         readonly property bool wantsKeys: visible && !!jc
         // A streaming reply that finishes keeps wantsKeys true throughout, so
         // nothing else would move the cursor from jcKeys into the box.
@@ -5691,10 +5931,15 @@ Scope {
             // (Ahaan's screenshot, left bar: "Reply…" across the clock and
             // the waveform). On a top bar the two are the same rect.
             x: isl ? isl.areaX + pad : 0
-            y: isl ? isl.areaY + isl.areaH - pad - height : 0
+            // On the home card the chat list opens BELOW the box, so the box
+            // stops at the card's own height and holds still while the
+            // island grows past it (homeHeight).
+            y: isl ? isl.areaY + (isl.shownCard && isl.shownCard.kind === "home"
+                                  ? Math.min(isl.areaH, JarvisState.homeHeight) : isl.areaH) - pad - height : 0
             width: isl ? isl.areaW - pad * 2 : 0
             height: 38
-            radius: 11
+            // Fully round since 2026-12-22, with the home card.
+            radius: height / 2
             // The panel's own surface a shade lighter, with a hairline edge
             // that stays the same focused or not — the accent edge it had on
             // focus was "the bright color border" Ahaan asked to lose.
@@ -5740,7 +5985,7 @@ Scope {
                 id: jcReply
                 x: jcAttach.visible ? jcAttach.x + jcAttach.width + 8 : 14
                 anchors.verticalCenter: parent.verticalCenter
-                width: parent.width - x - 14
+                width: parent.width - x - (jcHint.visible ? jcHint.width + 24 : 14)
                 verticalAlignment: TextInput.AlignVCenter
                 font.family: Theme.eveFont
                 font.pixelSize: Theme.fsRow
@@ -5748,11 +5993,31 @@ Scope {
                 clip: true
                 selectionColor: Theme.alpha(Theme.accent, 0.45)
                 onAccepted: {
+                    if (JarvisState.prompting && JarvisState.listOpen) { JarvisState.pick(JarvisState.listSel); return }
+                    if (JarvisState.prompting) { jarvisCatch.send(); return }
                     const t = text
                     text = ""
                     JarvisState.followUp(t)
                 }
-                Keys.onEscapePressed: JarvisState.dismiss()
+                // Typing is for the message, so Enter must not pick a chat.
+                onTextEdited: JarvisState.listOpen = false
+                Keys.onEscapePressed: {
+                    if (JarvisState.listOpen) JarvisState.listOpen = false
+                    else if (JarvisState.prompting) JarvisState.cancel()
+                    else JarvisState.dismiss()
+                }
+                // The home card's chats: Down opens the list and walks it, Up
+                // past the top closes it.
+                Keys.onDownPressed: event => {
+                    if (!JarvisState.prompting) { event.accepted = false; return }
+                    if (!JarvisState.listOpen) JarvisState.openList()
+                    else JarvisState.listSel = Math.min(JarvisState.listRows - 1, JarvisState.listSel + 1)
+                }
+                Keys.onUpPressed: event => {
+                    if (!JarvisState.listOpen) { event.accepted = false; return }
+                    if (JarvisState.listSel === 0) JarvisState.listOpen = false
+                    else JarvisState.listSel--
+                }
                 // Left / Right in an empty box step through this
                 // conversation's earlier replies (JarvisState.browse); with
                 // anything typed they move the cursor as usual.
@@ -5780,10 +6045,90 @@ Scope {
                     verticalAlignment: Text.AlignVCenter
                     visible: jcReply.text.length === 0
                     text: JarvisState.dragOver ? "Drop to attach"
-                        : JarvisState.attachments.length ? "Add a message, or Enter to send" : "Reply…"
+                        : JarvisState.attachments.length ? "Add a message, or Enter to send"
+                        : !JarvisState.prompting ? "Reply…"
+                        : JarvisState.voice && JarvisState.voxState === "recording" ? "Listening…"
+                        : JarvisState.voice && JarvisState.voxState === "transcribing" ? "Writing it down…"
+                        : "Message EVE…"
                     font: jcReply.font
                     color: Theme.dimmer
                 }
+            }
+            // "↓ chats ⏎" at the right of the home card's box.
+            Row {
+                id: jcHint
+                visible: JarvisState.prompting
+                anchors.right: parent.right; anchors.rightMargin: 14
+                anchors.verticalCenter: parent.verticalCenter
+                spacing: 12
+                Text {
+                    text: (JarvisState.listOpen ? "↑" : "↓") + " chats"
+                    font.family: Theme.font; font.pixelSize: Theme.fsSub
+                    color: jcChatsHov.hovered ? Theme.text : Theme.dimmer
+                    HoverHandler { id: jcChatsHov; cursorShape: Qt.PointingHandCursor }
+                    TapHandler { onTapped: JarvisState.listOpen ? (JarvisState.listOpen = false) : JarvisState.openList() }
+                }
+                Text {
+                    text: "󰌑"
+                    font.family: Theme.font; font.pixelSize: Theme.fsSub + 1
+                    color: jcReply.text !== "" || jcSendHov.hovered ? Theme.text : Theme.dimmer
+                    HoverHandler { id: jcSendHov; cursorShape: Qt.PointingHandCursor }
+                    TapHandler { onTapped: if (jcReply.text !== "" || JarvisState.attachments.length) jarvisCatch.send() }
+                }
+            }
+        }
+
+        // ── sending, and voice (from the pill, 2026-12-22) ──────────────
+        // Enter while still listening: stop, wait for voxtype to go idle, then
+        // a beat for its last characters to land, then send.
+        property bool waitVoice: false
+        function send() {
+            if (JarvisState.voice && JarvisState.voxState !== "idle" && !JarvisState.voxOff) {
+                waitVoice = true
+                JarvisState.stopVoice()
+                return
+            }
+            const t = jcReply.text
+            jcReply.text = ""
+            JarvisState.submit(t)
+        }
+        Timer {
+            id: jcVoiceSettle
+            interval: 250
+            onTriggered: {
+                if (!jarvisCatch.waitVoice) return
+                jarvisCatch.waitVoice = false
+                const t = jcReply.text
+                jcReply.text = ""
+                JarvisState.submit(t)
+            }
+        }
+        // Voice starts once the box demonstrably has the keyboard (jcFocus):
+        // voxtype types into whatever holds it.
+        property bool voicePending: false
+        Connections {
+            target: JarvisState
+            function onPromptingChanged() {
+                jarvisCatch.waitVoice = false
+                jarvisCatch.voicePending = JarvisState.prompting && JarvisState.voice
+                if (!JarvisState.prompting) return
+                // A draft is "Continue in a new conversation"'s request, put
+                // here to be read and sent by hand (JarvisState.continueOnWeb).
+                jcReply.text = JarvisState.draft
+                JarvisState.draft = ""
+                jcReply.cursorPosition = jcReply.text.length
+                jarvisCatch.takeKeys()
+            }
+            function onCancelled() { jcReply.text = "" }
+            // A chat picked with the mouse: the click was on the bar's surface.
+            function onSessionIdChanged() { if (JarvisState.prompting) jarvisCatch.takeKeys() }
+            function onVoxStateChanged() {
+                if (jarvisCatch.waitVoice && JarvisState.voxState === "idle") jcVoiceSettle.restart()
+                // Dictating onto words already there: voxtype would type the
+                // new ones hard against the last.
+                if (JarvisState.prompting && JarvisState.voice && JarvisState.voxState === "recording"
+                        && jcReply.text !== "" && !/\s$/.test(jcReply.text))
+                    jcReply.insert(jcReply.cursorPosition, " ")
             }
         }
 
@@ -5818,6 +6163,8 @@ Scope {
                 if ((want.activeFocus && want.Window.active) || ++tries > 15) {
                     stop()
                     jarvisCatch.grab = false
+                    if (jarvisCatch.voicePending && want.activeFocus && want.Window.active) JarvisState.startVoice()
+                    jarvisCatch.voicePending = false
                 }
             }
         }
@@ -5835,7 +6182,7 @@ Scope {
         color: "transparent"
         anchors { top: true; left: true; right: true; bottom: true }   // full-screen catcher
         exclusiveZone: 0
-        WlrLayershell.layer: WlrLayer.Top
+        WlrLayershell.layer: PanelLayer.layer
         WlrLayershell.namespace: "quickshell-battery"
         WlrLayershell.keyboardFocus: root.batVisible ? WlrKeyboardFocus.OnDemand : WlrKeyboardFocus.None
 
@@ -5862,7 +6209,7 @@ Scope {
         color: "transparent"
         anchors { top: true; left: true; right: true; bottom: true }   // full-screen catcher
         exclusiveZone: 0
-        WlrLayershell.layer: WlrLayer.Top
+        WlrLayershell.layer: PanelLayer.layer
         WlrLayershell.namespace: "quickshell-display"
         WlrLayershell.keyboardFocus: root.dispVisible ? WlrKeyboardFocus.OnDemand : WlrKeyboardFocus.None
 
@@ -5888,7 +6235,7 @@ Scope {
         color: "transparent"
         anchors { top: true; left: true; right: true; bottom: true }   // full-screen catcher
         exclusiveZone: 0
-        WlrLayershell.layer: WlrLayer.Top
+        WlrLayershell.layer: PanelLayer.layer
         WlrLayershell.namespace: "quickshell-wifi"
         // Exclusive only while the password prompt is up — that is the one
         // moment this panel needs every keystroke; the rest of the time
@@ -5920,7 +6267,7 @@ Scope {
         color: "transparent"
         anchors { top: true; left: true; right: true; bottom: true }
         exclusiveZone: 0
-        WlrLayershell.layer: WlrLayer.Top
+        WlrLayershell.layer: PanelLayer.layer
         WlrLayershell.namespace: "quickshell-bluetooth"
         WlrLayershell.keyboardFocus: root.btRenamePath !== "" ? WlrKeyboardFocus.Exclusive
                                      : (root.btVisible ? WlrKeyboardFocus.OnDemand : WlrKeyboardFocus.None)
@@ -5948,7 +6295,7 @@ Scope {
         color: "transparent"
         anchors { top: true; left: true; right: true; bottom: true }
         exclusiveZone: 0
-        WlrLayershell.layer: WlrLayer.Top
+        WlrLayershell.layer: PanelLayer.layer
         WlrLayershell.namespace: "quickshell-audio"
         WlrLayershell.keyboardFocus: root.audVisible ? WlrKeyboardFocus.OnDemand : WlrKeyboardFocus.None
 
@@ -5975,7 +6322,7 @@ Scope {
         color: "transparent"
         anchors { top: true; left: true; right: true; bottom: true }
         exclusiveZone: 0
-        WlrLayershell.layer: WlrLayer.Top
+        WlrLayershell.layer: PanelLayer.layer
         WlrLayershell.namespace: "quickshell-tailscale"
         WlrLayershell.keyboardFocus: root.tsVisible ? WlrKeyboardFocus.OnDemand : WlrKeyboardFocus.None
 
@@ -6001,7 +6348,7 @@ Scope {
         color: "transparent"
         anchors { top: true; left: true; right: true; bottom: true }   // full-screen catcher
         exclusiveZone: 0
-        WlrLayershell.layer: WlrLayer.Top
+        WlrLayershell.layer: PanelLayer.layer
         WlrLayershell.namespace: "quickshell-agents"
         WlrLayershell.keyboardFocus: root.agentVisible ? WlrKeyboardFocus.OnDemand : WlrKeyboardFocus.None
 

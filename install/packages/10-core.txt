@@ -15,10 +15,10 @@ hyprsunset                # the taskbar's Display panel IS a hyprsunset front
                           #   there is no error path, because "not running"
                           #   is also the honest answer for "off".
 xdg-desktop-portal-hyprland
-xdg-terminal-exec         # how GLib (nautilus, gio open) finds a terminal for
+xdg-terminal-exec         # how GLib (gio open, GTK apps) finds a terminal for
                           #   a Terminal=true app like nvim.desktop — its own
                           #   fallback list has no kitty, so without this a
-                          #   text file double-clicked in nautilus opens
+                          #   text file opened from a GTK app opens
                           #   nothing. ui-prefs.sh writes its xdg-terminals.list.
 xdg-user-dirs
 quickshell                # taskbar, macshell, finder, lockscreen all run on it
@@ -110,6 +110,7 @@ jq
 socat                     # every IPC socket in this repo
 fd                        # finder file search
 fzf                       # finder fuzzy ranking
+bubblewrap                # EVE's sandbox (jarvis/sandbox.py); without it she does not start
 grim
 slurp
 imagemagick
@@ -165,7 +166,9 @@ wtype                     # voxtype types through this
 keyd                      # capslock remap (see system/keyd/default.conf)
 
 # ── file manager / desktop plumbing ───────────────────────────────────
-nautilus                  # SUPER+E and SUPER+G
+# No file manager here since 2026-12-22: nautilus went with the other apps Ahaan no
+# longer has. SUPER+E runs his own filefinder, which is in no package this list can
+# name, so a fresh machine has none until it is built from github.com/ahaan-shah/filefinder.
 gvfs
 gvfs-mtp
 gvfs-smb
@@ -181,9 +184,6 @@ chromium                  # the dock's webapp entries are `chromium --app=...`,
 # leave a control that does nothing.
 mpv                       # mimeapps.list: every audio/video type
 imv                       # mimeapps.list: every image type
-papers                    # mimeapps.list and ui.conf: application/pdf
-calibre                   # mimeapps.list: application/epub+zip (calibre-ebook-viewer). Absent
-                          #   from every manifest until verify flagged it in the 2026-11-08 VM run
 wiremix                   # Bar.qml: the audio panel's mixer button
 bluetui                   # Bar.qml: right-click on Bluetooth, and its panel
 impala                    # Bar.qml: right-click on wifi, and its panel

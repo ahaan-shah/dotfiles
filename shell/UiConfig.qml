@@ -73,14 +73,27 @@ QtObject {
     // "on" to hide the bar until the pointer reaches its edge.
     property string barStyle: "islands"
     property string barAutohide: "off"
+    // Spaces (Settings -> Setup -> Spaces, 2026-12-22): "on" gives the arch
+    // button the spaces drawer. Off by default, and off is the desktop as it
+    // was: one set of workspaces, the arch button opening the settings menu.
+    property string spacesEnabled: "off"
     // The AI assistant's master switch (Settings -> AI, 2026-10-06). "on" is
     // the default so a machine with no ui.conf behaves as before; "off" makes
     // JarvisState refuse to open and close any open pill. Since 2026-10-20 it
     // is only that: EVE is Claude, so there is no local model to load.
     property string aiEnabled: "on"
     // Which Claude EVE talks to (Settings -> AI -> Model, 2026-10-20):
-    // "sonnet", "haiku" or "opus" — jarvis/chat.py maps them to model ids.
+    // "sonnet", "haiku" or "opus" — the CLI's aliases for the newest of each.
+    // Since 2026-12-22 only the fallback for aiPickClaude, for a ui.conf from
+    // before the providers.
     property string aiModel: "sonnet"
+    // Who answers (Settings -> AI -> Agent, 2026-12-22): "claude", "codex"
+    // or "agy", and for each its own "model:effort", so going back to one
+    // finds it as it was left. "" is that provider's own default.
+    property string aiProvider: "claude"
+    property string aiPickClaude: ""
+    property string aiPickCodex: ""
+    property string aiPickAgy: ""
     // What EVE may do (Settings -> AI -> EVE's capabilities, 2026-10-26):
     // "basic" is the chat it was, "advanced" adds jarvis/broker.py's tools.
     // Basic by default, so a machine with no ui.conf gets the narrower one.
@@ -208,8 +221,13 @@ QtObject {
             "BAR_HIDDEN":       "barHidden",
             "BAR_STYLE":        "barStyle",
             "BAR_AUTOHIDE":     "barAutohide",
+            "SPACES_ENABLED":   "spacesEnabled",
             "AI_ENABLED":       "aiEnabled",
             "AI_MODEL":         "aiModel",
+            "AI_PROVIDER":      "aiProvider",
+            "AI_PICK_CLAUDE":   "aiPickClaude",
+            "AI_PICK_CODEX":    "aiPickCodex",
+            "AI_PICK_AGY":      "aiPickAgy",
             "AI_LEVEL":         "aiLevel",
             "AI_KEEP_DAYS":     "aiKeepDays",
             "AI_FONT":          "aiFont",

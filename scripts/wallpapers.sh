@@ -63,7 +63,8 @@ set -uo pipefail
 # side), so the path says which palette each image was chosen for. That mapping
 # is now the WHOLE of how the by-palette page works, rather than a hint that
 # helped a scorer along — which is a good reason not to rename either side of
-# it casually.
+# it casually. (The nine light palettes added 2026-12-22 have no directory until
+# he makes one; a missing directory reads exactly like an empty one.)
 #
 # They are filled BY HAND. They were downloaded by a fetch script until
 # 2026-09-19; Ahaan dropped it, because omarchy's backgrounds looked poor on a

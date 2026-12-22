@@ -40,7 +40,7 @@ Scope {
         color: "transparent"
         anchors { top: true; left: true; right: true; bottom: true }
         exclusionMode: ExclusionMode.Ignore
-        WlrLayershell.layer: WlrLayer.Top
+        WlrLayershell.layer: PanelLayer.layer
         WlrLayershell.namespace: "quickshell-reminders"
         // OnDemand, never Exclusive (Todo.qml has the history).
         WlrLayershell.keyboardFocus: RemindersState.open ? WlrKeyboardFocus.OnDemand : WlrKeyboardFocus.None

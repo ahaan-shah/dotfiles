@@ -8,8 +8,11 @@
 // It reports `wantHeight`, what it would like; the island grants what fits and
 // the reply scrolls inside whatever it is given.
 //
-// Since EVE became Claude (2026-10-20) there are four kinds of card:
-//   status   the spinner words while she works, dropped down on their own
+// Since EVE became Claude (2026-10-20) there are these kinds of card:
+//   home     nothing asked yet: her face, a greeting, the message box, and
+//            the chat list under it (2026-12-22, it replaced the pill)
+//   status   the spinner words while she works, dropped down on their own:
+//            the header alone, her face and the words beside her name
 //   reply    Claude's answer, Markdown, streaming in and then staying put
 //   approve  a command Claude wants to run, with No / Yes (manual mode)
 //   error    what went wrong, for a few seconds
@@ -54,7 +57,98 @@ Item {
     // which Bar.qml draws there from the catcher window (it is the surface
     // that can hold the keyboard).
     readonly property real inputRoom: kind === "reply" && r && !r.streaming ? 38 + 12 : 0
-    readonly property real wantHeight: col.implicitHeight + pad * 2 + inputRoom
+    readonly property real wantHeight: kind === "home"
+        ? JarvisState.homeHeight + (JarvisState.listOpen ? JarvisState.listHeight : 0)
+        : oneLine ? Math.max(headFull, headText.implicitHeight + 26)
+        : col.y + col.implicitHeight + pad + inputRoom
+
+    // ── the header, and where her face goes (2026-12-22) ────────────────
+    // Ahaan: "when i open the agent panel, the eve orb floats into the place
+    // it was at before ... (beside its name). it was bigger and it would be
+    // easier to see these emotions and it feels like im talking to eve too.
+    // Then when i close the panel eve goes back to the bar". There is ONE of
+    // her: Bar.qml's eveFly draws the orb and flies it between the bar and the
+    // two places given here, so the card only leaves the room. On the home
+    // card that is the middle, big; two faces there was what took the one
+    // beside the name out (a5df3d3).
+    //
+    // The header is on every card but keeps still while what is under it
+    // cross-fades (`fade`, the content's opacity, was the whole card's), so
+    // she and her name hold their place from the thinking words to the answer.
+    // headT is eveFly's way from the middle (0) to beside the name (1); the
+    // name makes room by it.
+    property real fade: 1
+    property real headT: 0
+    readonly property real homeOrb: 64
+    // 26, from 36 (Ahaan, 2026-12-22): "wayy to huge and draws attention from
+    // the work". Still well over the bar's 16; the row came down with her.
+    readonly property real headOrb: 26
+    readonly property real headFull: 50
+    readonly property point homeDock: Qt.point(width / 2, homeCol.y + homeOrb / 2)
+    readonly property point headDock: Qt.point(pad + headOrb / 2, headFull / 2)
+    // What she is doing, or what went wrong, is said beside her name.
+    readonly property bool oneLine: kind === "status" || kind === "error"
+    Item {
+        id: head
+        readonly property real cy: 27 + (card.headDock.y - 27) * card.headT
+        x: card.pad
+        width: parent.width - card.pad * 2
+        height: card.headFull
+        Text {
+            id: eveLbl
+            // Out of the way before she lands on it: at her own pace the orb
+            // covered the name for the last few frames.
+            x: (card.headOrb + 10) * Math.min(1, card.headT * 1.8)
+            y: head.cy - height / 2
+            text: "EVE"
+            font.family: Theme.eveFont; font.pixelSize: Theme.fsRow - 1
+            font.weight: Font.DemiBold; font.letterSpacing: 0.8
+            color: Theme.accent
+        }
+        Text {
+            id: headText
+            anchors.left: eveLbl.right; anchors.leftMargin: 10
+            anchors.right: modelChip.left; anchors.rightMargin: 12
+            y: Math.max(12, head.cy - height / 2)
+            opacity: card.fade
+            // Nothing for a new chat, and nothing when the title is only the
+            // prompt under it over again: a chat is named after its first
+            // message (chat.py title_of).
+            readonly property string title: {
+                const t = JarvisState.sessionTitle
+                const q = card.r && card.r.query ? card.r.query.replace(/\s+/g, " ").trim() : ""
+                return card.kind === "reply" && t !== "" && q.indexOf(t.replace(/…$/, "")) === 0 ? "" : t
+            }
+            text: card.oneLine ? (card.r && card.r.msg ? card.r.msg : "") : title
+            textFormat: Text.PlainText
+            wrapMode: card.kind === "error" ? Text.Wrap : Text.NoWrap
+            maximumLineCount: card.kind === "error" ? 3 : 1
+            elide: Text.ElideRight
+            font.family: Theme.eveFont; font.pixelSize: Theme.fsRow - 1
+            // The status is quieter than a result: it is what she is doing,
+            // not what she found.
+            color: card.kind === "error" ? Theme.danger : card.kind === "status" ? Theme.dim : Theme.alpha(Theme.text, 0.7)
+        }
+        Rectangle {
+            id: modelChip
+            anchors.right: parent.right
+            y: head.cy - height / 2
+            width: modelLbl.implicitWidth + 18; height: 22
+            radius: 11
+            color: Theme.alpha(Theme.text, 0.06)
+            Text {
+                id: modelLbl
+                anchors.centerIn: parent
+                text: JarvisState.chosen.name
+                font.family: Theme.eveFont; font.pixelSize: Theme.fsSub
+                color: Theme.dim
+            }
+        }
+    }
+    Connections {
+        target: JarvisState
+        function onListOpenChanged() { if (card.kind === "home") card.glide() }
+    }
 
     // A drop on the island while a finished reply is up: the reply box sits
     // over this card's bottom strip, but it is drawn by the catcher window,
@@ -62,7 +156,7 @@ Item {
     // arrives HERE, on the bar's surface. Same handling as the catcher's.
     DropArea {
         anchors.fill: parent
-        enabled: card.kind === "reply" && card.r && !card.r.streaming
+        enabled: card.kind === "home" || (card.kind === "reply" && !!card.r && !card.r.streaming)
         onEntered: drag => { drag.accepted = drag.hasUrls || drag.hasText; JarvisState.dragOver = drag.accepted }
         onExited: JarvisState.dragOver = false
         onDropped: drop => { JarvisState.dragOver = false; card.dropped(drop) }
@@ -296,27 +390,126 @@ Item {
              : proseBlock
     }
 
+    // ── home: nothing asked yet ─────────────────────────────────────────
+    // Ahaan, 2026-12-22, off a friend's panel: a header (EVE, the chat if it
+    // is an old one, the model), her face big in the middle over a greeting, and
+    // the message box at the bottom. The box is Bar.qml's jcReplyBox, on the
+    // surface that can hold the keyboard. Down grows the island and the chats
+    // unfold below the box, which stays where it is.
+    Item {
+        id: home
+        visible: card.kind === "home"
+        opacity: card.fade
+        anchors.fill: parent
+        clip: true
+        readonly property bool listening: JarvisState.voice && JarvisState.voxState === "recording"
+
+        // The header's line (the header itself is `head`, above).
+        Rectangle { id: homeLine; x: card.pad; y: 43; width: parent.width - card.pad * 2; height: 1; color: Theme.hairline }
+
+        // Centred between the header's line and the box.
+        Column {
+            id: homeCol
+            anchors.horizontalCenter: parent.horizontalCenter
+            readonly property real under: homeLine.y + 1
+            y: under + (JarvisState.homeHeight - card.pad - 38 - under - height) / 2
+            spacing: 0
+            Item { width: card.homeOrb; height: card.homeOrb }      // hers: homeDock
+            Item { width: 1; height: 18 }
+            Text {
+                anchors.horizontalCenter: parent.horizontalCenter
+                text: !JarvisState.voice ? JarvisState.hint
+                    : JarvisState.voxOff ? "Voice typing is off (Settings, Tools)"
+                    : home.listening ? "Listening…"
+                    : JarvisState.voxState === "transcribing" ? "Writing it down…"
+                    : JarvisState.hint
+                // On its own: the "Type a message and press Enter" under it
+                // went the same day (Ahaan: "useless").
+                font.family: Theme.eveFont; font.pixelSize: 19
+                color: Theme.alpha(Theme.text, 0.78)
+            }
+        }
+
+        // "New chat", then her conversations newest first. The selection is
+        // the launcher's: one Theme.rowSel wash, no outline (Ahaan: the
+        // outlined one "looks cheap"). Always laid out, at its full size, so
+        // the island growing over it is all that reveals it.
+        Item {
+            y: JarvisState.homeHeight
+            width: parent.width
+            height: JarvisState.listHeight
+            visible: home.height > JarvisState.homeHeight + 0.5
+            Rectangle { x: card.pad; width: parent.width - card.pad * 2; height: 1; color: Theme.hairline }
+            ListView {
+                id: chatList
+                x: 8; y: 9
+                width: parent.width - 16
+                height: parent.height - 17
+                clip: true
+                model: JarvisState.listRows
+                currentIndex: JarvisState.listSel
+                boundsBehavior: Flickable.StopAtBounds
+                highlight: Rectangle { width: chatList.width; radius: Theme.rowRadius; color: Theme.rowSel }
+                highlightFollowsCurrentItem: true
+                highlightMoveDuration: 0
+                highlightResizeDuration: 0
+                highlightMoveVelocity: -1
+                highlightResizeVelocity: -1
+                highlightRangeMode: ListView.ApplyRange
+                preferredHighlightBegin: 0
+                preferredHighlightEnd: height
+                delegate: Item {
+                    id: chatRow
+                    required property int index
+                    readonly property var s: index > 0 ? JarvisState.sessions[index - 1] || null : null
+                    readonly property bool here: !!s && s.id === JarvisState.sessionId
+                    width: chatList.width
+                    height: JarvisState.listRowH
+                    function ago(t) {
+                        const s = Math.max(0, Date.now() / 1000 - t)
+                        return s < 60 ? "now" : s < 3600 ? Math.floor(s / 60) + "m"
+                             : s < 86400 ? Math.floor(s / 3600) + "h" : Math.floor(s / 86400) + "d"
+                    }
+                    Text {
+                        id: chatIcon
+                        x: 12; width: 18
+                        anchors.verticalCenter: parent.verticalCenter
+                        text: chatRow.s ? (chatRow.here ? "󰍩" : "󰍪") : "󰐕"
+                        font.family: Theme.font; font.pixelSize: Theme.fsRow
+                        color: chatRow.here ? Theme.text : Theme.dim
+                    }
+                    Text {
+                        id: chatAgo
+                        anchors.right: parent.right; anchors.rightMargin: 12
+                        anchors.verticalCenter: parent.verticalCenter
+                        text: chatRow.s ? chatRow.ago(chatRow.s.updated) : ""
+                        font.family: Theme.font; font.pixelSize: Theme.fsSub
+                        color: Theme.dimmer
+                    }
+                    Text {
+                        anchors.left: chatIcon.right; anchors.leftMargin: 10
+                        anchors.right: chatAgo.left; anchors.rightMargin: 10
+                        anchors.verticalCenter: parent.verticalCenter
+                        text: chatRow.s ? chatRow.s.title : "New chat"
+                        textFormat: Text.PlainText
+                        elide: Text.ElideRight
+                        font.family: Theme.eveFont; font.pixelSize: Theme.fsRow - 1
+                        color: chatRow.index === JarvisState.listSel || chatHov.hovered ? Theme.text : Theme.alpha(Theme.text, 0.75)
+                    }
+                    HoverHandler { id: chatHov; cursorShape: Qt.PointingHandCursor }
+                    TapHandler { onTapped: JarvisState.pick(chatRow.index) }
+                }
+            }
+        }
+    }
+
     Column {
         id: col
-        x: card.pad; y: card.pad
+        visible: card.kind !== "home"
+        opacity: card.fade
+        x: card.pad; y: card.headFull + 2
         width: card.width - card.pad * 2
         spacing: 16
-
-        // ── a one-liner: what she is doing, or what went wrong ──────────
-        Text {
-            visible: card.kind === "status" || card.kind === "error"
-            width: parent.width
-            text: card.r && card.r.msg ? card.r.msg : ""
-            wrapMode: Text.Wrap
-            maximumLineCount: 3
-            elide: Text.ElideRight
-            horizontalAlignment: Text.AlignHCenter
-            font.family: Theme.eveFont
-            font.pixelSize: Theme.fsRow
-            // The status is quieter than a result: it is what she is doing,
-            // not what she found.
-            color: card.kind === "error" ? Theme.danger : Theme.dim
-        }
 
         // ── a reply ─────────────────────────────────────────────────────
         // What was asked, one line, so a reply read later still says what
@@ -493,7 +686,7 @@ Item {
             visible: card.kind === "reply"
             width: parent.width
             height: visible ? Math.min(replyCol.implicitHeight,
-                                       Math.max(60, card.maxHeight - card.pad * 2 - card.inputRoom
+                                       Math.max(60, card.maxHeight - col.y - card.pad - card.inputRoom
                                                 - (asked.visible ? asked.height + col.spacing : 0)
                                                 - (webRow.visible ? webRow.height + col.spacing : 0))) : 0
             contentHeight: replyCol.implicitHeight
@@ -665,7 +858,7 @@ Item {
         // lines (Ahaan, 2026-10-26). broker.py puts these in the ask; Claude
         // has seen none of it — it gets the file only after the yes. The
         // picture takes whatever height the card has left, fitted.
-        readonly property real peekRoom: Math.max(120, card.maxHeight - card.pad * 2 - askText.height
+        readonly property real peekRoom: Math.max(120, card.maxHeight - col.y - card.pad - askText.height
                                                   - cmdBox.height - 30 - spacing * 3)
         Item {
             id: peekImg

@@ -1,0 +1,36 @@
+# The session's polkit agent (scripts/polkit-agent.py), supervised.
+#
+# It ran from hyprland.lua's startup block until 2026-12-22, where nothing
+# brought it back if it died. A dead agent has no symptom of its own: no box
+# appears, no error is printed, and whatever asked for a privilege waits.
+#
+# hyprland.lua RESTARTS this at every login, and it is deliberately not
+# enabled (no [Install]). Linger is on for this user, so units outlive a logout,
+# and an agent carried over from the last login is registered for a dead session.
+#
+# polkit finds the login session from in here even though a user unit is not
+# inside one: it falls back to the user's display session (checked with
+# systemd-run, 2026-12-22: session 4, the same answer as from a terminal).
+
+[Unit]
+Description=hyprahaan polkit agent
+PartOf=graphical-session.target
+After=graphical-session.target
+# Never give up. The back-off below is what keeps a permanent failure (another
+# agent holding the session, a missing typelib) from spinning.
+StartLimitIntervalSec=0
+
+[Service]
+Type=exec
+ExecStart=%h/.config/scripts/polkit-agent.py
+# always, not on-failure: the agent handles SIGTERM by unregistering and exiting
+# 0, so a stray pkill would count as success and leave the session without one.
+# `systemctl --user stop` still stops it.
+Restart=always
+RestartSec=1
+RestartSteps=5
+RestartMaxDelaySec=60
+# The agent starts the shell when a prompt arrives and the shell is hidden, and
+# that shell stays in this unit's cgroup. The default (control-group) would kill
+# the bar, the dock and the wallpaper every time the agent restarted.
+KillMode=process

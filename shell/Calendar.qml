@@ -97,7 +97,7 @@ Scope {
         color: "transparent"
         anchors { top: true; left: true; right: true; bottom: true }
         exclusionMode: ExclusionMode.Ignore
-        WlrLayershell.layer: WlrLayer.Top
+        WlrLayershell.layer: PanelLayer.layer
         WlrLayershell.namespace: "quickshell-calendar"
         // OnDemand, never Exclusive: Hyprland routes every click to an
         // Exclusive layer whatever its mask says (Todo.qml has the history).

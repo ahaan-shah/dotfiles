@@ -96,8 +96,8 @@ SHELL_LAUNCH = os.path.expanduser("~/.config/shell/shell-launch.sh")
 
 
 def log(*a):
-    # stderr, unbuffered-ish: this runs from hyprland.lua's exec-once, so this
-    # is what ends up in the Hyprland log when something goes wrong.
+    # stderr, unbuffered-ish: this runs as a user unit, so it ends up in
+    # `journalctl --user -u hyprahaan-polkit-agent` when something goes wrong.
     print("polkit-agent:", *a, file=sys.stderr, flush=True)
 
 
@@ -431,7 +431,9 @@ class Agent:
         # The shell is not running — SUPER+K hides it, and a system asking for a
         # password is exactly when it has to come back. Detached,
         # per the SIGPIPE rule: a child holding this process's pipes dies with
-        # it, and this one has to outlive the request.
+        # it, and this one has to outlive the request. setsid does not leave
+        # the unit's cgroup, though: what keeps the shell alive when this agent
+        # is restarted is KillMode=process in hyprahaan-polkit-agent.service.
         log("the shell is not up; starting it")
         subprocess.Popen(["setsid", SHELL_LAUNCH],
                          stdin=subprocess.DEVNULL,

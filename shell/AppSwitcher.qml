@@ -135,7 +135,11 @@ Item {
         const mode = UiConfig.switcherSpecial
         const withSpecial = mode === "on"
         const wsId = Hyprland.focusedWorkspace ? Hyprland.focusedWorkspace.id : null
+        //
+        // A space lists only its own windows, in every mode (2026-12-22): it
+        // is for seeing one thing at a time. Home lists everything.
         const sorted = WindowTracker.windowsMru
+            .filter(w => !SpacesState.current || w.workspaceId < 1 || w.workspaceId === SpacesState.slot)
             .filter(w => mode === "workspace"
                 ? (wsId === null || w.workspaceId === wsId)
                 : (withSpecial || !w.workspaceName.startsWith("special:")))

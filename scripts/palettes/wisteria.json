@@ -1,0 +1,30 @@
+{
+  "name": "Wisteria",
+  "mode": "light",
+  "source": "hyprahaan, 2026-12-22",
+  "wallpaper": "None",
+  "alpha": "100",
+  "special": {
+    "background": "#e5e2ec",
+    "foreground": "#35304a",
+    "cursor": "#35304a"
+  },
+  "colors": {
+    "color0": "#e5e2ec",
+    "color1": "#99455c",
+    "color2": "#4c6847",
+    "color3": "#7a5c26",
+    "color4": "#4a5f8c",
+    "color5": "#77508a",
+    "color6": "#3a6675",
+    "color7": "#514b67",
+    "color8": "#837d95",
+    "color9": "#73679a",
+    "color10": "#5b7856",
+    "color11": "#8b6d37",
+    "color12": "#5b709c",
+    "color13": "#87609a",
+    "color14": "#4a7786",
+    "color15": "#282339"
+  }
+}

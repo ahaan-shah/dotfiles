@@ -45,7 +45,6 @@ alias jlab="jupyter lab"
 alias gst="git status"
 
 alias connectiphone="ifuse ~/iphone && nautilus ~/iphone/DCIM"
-alias ninitimes="~/.config/scripts/sleep-timer.sh"
 
 # system update and install and remove packages
 alias update="~/.config/scripts/system-update.sh"

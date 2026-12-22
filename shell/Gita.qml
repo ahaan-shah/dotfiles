@@ -178,7 +178,7 @@ Scope {
         color: "transparent"
         anchors { top: true; left: true; right: true; bottom: true }
         exclusionMode: ExclusionMode.Ignore
-        WlrLayershell.layer: WlrLayer.Top
+        WlrLayershell.layer: PanelLayer.layer
         WlrLayershell.namespace: "quickshell-gita"
         // OnDemand, never Exclusive — the reason is in Todo.qml.
         WlrLayershell.keyboardFocus: GitaState.open ? WlrKeyboardFocus.OnDemand : WlrKeyboardFocus.None

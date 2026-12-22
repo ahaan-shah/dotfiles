@@ -60,4 +60,6 @@ ShellRoot {
     About {}
     // Settings → Tools → Capture: the floating screenshot / recording bar.
     CaptureBar {}
+    // The arch button: the spaces drawer, when Setup → Spaces is on.
+    Spaces {}
 }

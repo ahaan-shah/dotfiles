@@ -10,7 +10,7 @@ noto-fonts-emoji
 ttf-hack-nerd
 ttf-roboto
 ttf-roboto-mono
-otf-codenewroman-nerd     # gnome-text-editor's font here
+otf-codenewroman-nerd
 otf-font-awesome
 otf-monaspace-nerd
 ttf-ibmplex-mono-nerd

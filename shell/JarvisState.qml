@@ -1,9 +1,9 @@
 pragma Singleton
 
 // JarvisState.qml — the one place EVE's state lives, for the surfaces that
-// show it: the pill, its session list and the flight (Jarvis.qml), and the
-// orb and the card in the bar's centre island (Bar.qml). None of them talk to
-// each other; all of them read this.
+// show it: the orb and the card in the bar's centre island (Bar.qml,
+// JarvisCard.qml), and the keys and message box on its catcher (Bar.qml
+// jarvisCatch). None of them talk to each other; all of them read this.
 //
 // Since 2026-10-20 EVE is Claude, not a local planner: Ahaan scrapped the
 // Qwen-on-the-3050 brain ("not too good on my gpu and hardware setup") and
@@ -13,13 +13,20 @@ pragma Singleton
 // repo-path instance, the deployed one from ~/.config/shell), which prints
 // JSON lines this turns into a phase and a card:
 //
-//   idle ──open()──▶ prompt ──submit()──▶ launch ──landed()──▶ working ──▶ result
-//     ▲                 │ Esc                (flight)      (status drops down,  │
-//     │                 │                                   then the reply     │
-//     │                 │                                   streams into it)   │
-//     └─────────────────┴──────────────── dismiss() ◀──────────────────────────┘
+//   idle ──open()──▶ (home card) ──submit()──▶ working ──▶ result
+//     ▲                  │ Esc          (status drops down, then the  │
+//     │                  │               reply streams into it)       │
+//     └──────────────────┴──────────────── dismiss() ◀────────────────┘
 //
-// Sessions: SUPER+SPACE starts a new conversation, and Down in the pill lists EVE's sessions to switch to.
+// Until 2026-12-22 a message was typed in a floating pill in the middle of
+// the screen, which folded into the orb and flew to the bar (Jarvis.qml, in
+// git history). Ahaan, off a friend's version of this shell: "Get rid of the
+// floating pill and always open the agent panel. Same for voice". So the
+// empty launch is a card of the island too, kind "home", and there is no
+// "launch" phase, because nothing flies any more.
+//
+// Sessions: SUPER+SPACE starts a new conversation, SUPER+SHIFT+A opens the
+// current one, and Down on the home card lists EVE's chats to go into.
 // The id is made HERE, so a second message typed while the first of a new
 // conversation is still running goes to the same conversation (chat.py
 // decides per turn whether the id is new or resumed).
@@ -43,9 +50,9 @@ Singleton {
     readonly property string runtimeDir: Quickshell.env("XDG_RUNTIME_DIR") || "/run/user/1000"
     readonly property string chat: root.dir + "/chat.py"
 
-    // The run: idle | launch (flying to the bar) | working | result.
+    // The run: idle | working | result.
     property string phase: "idle"
-    // The pill is NOT a phase: it can be open while a request is running, so a
+    // The home card is up. NOT a phase: it can be open while a request is running, so a
     // second one can be typed and queued (Ahaan, 2026-10-06: "if i press super
     // space, it allows me to send in another request which sends after the
     // first one is done").
@@ -60,14 +67,67 @@ Singleton {
     property int selected: 0            // unused since the planner went; JarvisCard's pick list reads it
     property bool awaitingPassword: false
 
-    // The bar's orb slot and island, registered by Bar.qml so the flight knows
-    // where to land and the click-catcher knows what not to cover.
-    property var slot: null
+    // The bar's island, registered by Bar.qml so the click-catcher knows what
+    // not to cover.
     property var island: null
+    signal cancelled()                  // the home card closed unsent: its words go
 
-    signal launched()                   // a request just left the pill: fly it
+    // ── the home card ───────────────────────────────────────────────────
+    // Its height without the chat list, and the list's. Here because the card
+    // is drawn on the bar's surface and the message box on the catcher's, and
+    // both place things by it.
+    readonly property real homeHeight: 330
+    property bool listOpen: false
+    property int listSel: 0
+    readonly property int listRows: sessions.length + 1      // "New chat" first
+    readonly property real listRowH: 38
+    readonly property real listHeight: Math.min(listRows, 7) * listRowH + 2 * 8 + 1
+    function openList() {
+        listSessions()
+        const i = sessions.findIndex(x => x.id === sessionId)
+        listSel = i >= 0 ? i + 1 : 0
+        listOpen = true
+    }
+    function pick(i) {
+        listOpen = false
+        if (i <= 0) useSession(null)
+        else if (sessions[i - 1]) openChat(sessions[i - 1])
+    }
+    // A different greeting each time (Ahaan, 2026-10-06: "hey ahaan, wassup?
+    // or how can i help you or whats on your mind?"), never the same twice
+    // running. The name is the login name, so nothing personal is in here.
+    readonly property string who: {
+        const u = Quickshell.env("USER") || ""
+        return u ? u.charAt(0).toUpperCase() + u.slice(1) : ""
+    }
+    // Each comes with the feeling the home card's orb says it with (2026-12-22).
+    readonly property var hints: [
+        ["Hey " + who + ", wassup?", "playful"], ["How can I help?", "happy"],
+        ["What's on your mind?", "curious"], ["What should I do?", "excited"],
+        ["Need a hand" + (who ? ", " + who : "") + "?", "shy"], ["Tell me what you need", "calm"],
+        ["Ready when you are", "proud"],
+    ]
+    property int _hintAt: 0
+    readonly property string hint: hints[_hintAt][0]
+    readonly property string hintMood: hints[_hintAt][1]
+    function _newHint() {
+        let i = _hintAt
+        while (i === _hintAt) i = Math.floor(Math.random() * hints.length)
+        _hintAt = i
+    }
 
-    readonly property bool busy: phase === "launch" || phase === "working"
+    // `ipc call jarvis mood <name>`: see a feeling without asking her anything.
+    // On the orb in the bar if there is one, else on the home card's. Lasts
+    // until that card shuts or the next message goes.
+    property string previewMood: ""
+    function preview(name) {
+        if (!enabled) return
+        if (!prompting && !orbVisible) open(false, false)
+        previewMood = ""                // so the same one twice plays twice
+        previewMood = String(name || "").trim().toLowerCase()
+    }
+
+    readonly property bool busy: phase === "working"
     readonly property bool orbVisible: phase === "working" || phase === "result"
 
     // What the island shows. While she works it drops down on its own — the
@@ -75,14 +135,21 @@ Singleton {
     // 2026-10-20: "when claude is thinking, id like to see the bar show me the
     // percolating, thinking ... text by dropping down a little. It does this
     // on click rn"). A command waiting for a yes or no outranks both.
+    // The home card outranks even that: an approval starts with Enter on Yes,
+    // so one arriving mid-sentence would take the Enter meant for the message.
+    // It waits underneath and comes up once the message is sent or dropped.
+    readonly property var _home: ({ kind: "home" })
     readonly property var card: {
+        if (prompting) return _home
         if (approvals.length) return _approveCard(approvals[0])
         if (current) return hidden ? null : current
         if (phase !== "working" || hidden) return null
         if (live !== "") return { kind: "reply", body: live, streaming: true, sealed: liveSealed, query: query, attached: queryFiles }
         return { kind: "status", msg: status + (queue.length ? "   ·   " + queue.length + " queued" : "") }
     }
-    readonly property bool expanded: card !== null && phase !== "launch"
+    readonly property bool expanded: card !== null
+    // Her face while the home card is up: listening, or the greeting's feeling.
+    readonly property string homeMood: voice && voxState === "recording" ? "ask" : (previewMood || hintMood)
     // A finished reply stays until a click elsewhere, like a panel (Ahaan,
     // 2026-10-20); so does a command to approve, whose keys need the catcher.
     // A reply still streaming took no keyboard until 2026-11-03 (below).
@@ -95,13 +162,16 @@ Singleton {
     // while busy), the run goes on, and the reply drops down by itself
     // (_show unhides).
     readonly property bool interactive: expanded && card !== null &&
-        (card.kind === "approve" || card.kind === "reply" || card.kind === "status")
+        (card.kind === "home" || card.kind === "approve" || card.kind === "reply" || card.kind === "status")
     readonly property string mood: {
         if (approvals.length) return "ask"
         if (busy) return "think"
+        if (previewMood !== "") return previewMood
         if (!current) return "idle"
         if (current.kind === "error") return "error"
-        return "happy"
+        // How she felt about this reply: chat.py's `mood`, a key of
+        // JarvisOrb's `feelings`. None given is the plain happy hop.
+        return current.mood || "happy"
     }
 
     // ── entry points ────────────────────────────────────────────────────
@@ -113,7 +183,49 @@ Singleton {
         cancel()
         clear()
     }
-    readonly property string model: ["sonnet", "haiku", "opus"].indexOf(UiConfig.aiModel) >= 0 ? UiConfig.aiModel : "sonnet"
+    // Who answers, with which model and how hard it thinks (Settings -> AI ->
+    // Agent). `providers` is what each CLI says it offers today (chat.py
+    // models): { claude: { name, ready, why, models: [{ id, name, efforts,
+    // effort, default }] }, … }. No model name is written down here. Asked at
+    // startup, and again when the panel or Settings opens if the last answer is
+    // over 10 min old, so a CLI update shows up without a relaunch.
+    readonly property var providerIds: ["claude", "codex", "agy"]
+    property var providers: ({})
+    readonly property string provider: providerIds.indexOf(UiConfig.aiProvider) >= 0 ? UiConfig.aiProvider : "claude"
+    readonly property var chosen: choiceOf(provider)
+    readonly property string model: chosen.model
+    readonly property string effort: chosen.effort
+    function providerName(p) { return providers[p] ? providers[p].name : ({ claude: "Claude", codex: "ChatGPT", agy: "Gemini" })[p] }
+    // -> { model, effort, name }, the same fallbacks as chat.py's pick(): a
+    // model or an effort that is gone becomes that provider's default, effort too:
+    // "max" was chosen for the model that left.
+    function choiceOf(p) {
+        const raw = p === "claude" ? (UiConfig.aiPickClaude || UiConfig.aiModel + ":medium")
+                  : p === "codex" ? UiConfig.aiPickCodex : UiConfig.aiPickAgy
+        const have = providers[p] && providers[p].models ? providers[p].models : []
+        const cut = raw.indexOf(":")
+        const id = cut < 0 ? raw : raw.slice(0, cut), want = cut < 0 ? "" : raw.slice(cut + 1)
+        const own = have.find(x => x.id === id)
+        const m = own || have.find(x => x.default) || have[0]
+        if (!m) return { model: id, effort: want, name: id ? id.charAt(0).toUpperCase() + id.slice(1) : providerName(p) }
+        return { model: m.id, effort: own && (m.efforts || []).indexOf(want) >= 0 ? want : (m.effort || ""), name: m.name }
+    }
+    property double _modelsAt: 0
+    // After a sign-in the last answer is wrong, however new it is.
+    function forgetModels() { _modelsAt = 0 }
+    function refreshModels() {
+        if (modelsProc.running || Date.now() - _modelsAt < 600000) return
+        _modelsAt = Date.now()
+        modelsProc.running = true
+    }
+    Process {
+        id: modelsProc
+        command: ["python3", root.chat, "models"]
+        stdout: StdioCollector {
+            onStreamFinished: { try { root.providers = JSON.parse(text) } catch (e) {} }
+        }
+        stderr: StdioCollector {}
+    }
     // Settings -> AI -> EVE's capabilities (Basic / Advanced) is gone since
     // 2026-11-03: there is one kit, the broker's (chat.py's header says why).
     // UiConfig still reads AI_LEVEL from an old ui.conf; nothing uses it.
@@ -155,13 +267,23 @@ Singleton {
         if (!enabled) return
         voice = !!withVoice
         voxOff = false
-        // What the pill started from, so Esc can put it back: a cancelled
+        // SUPER+SPACE again on a new chat not started yet: it is already that.
+        if (prompting && fresh && sessionTitle === "" && sessionId !== _openSid) { listOpen = false; return }
+        // What the card started from, so Esc can put it back: a cancelled
         // SUPER+SPACE must not leave the reply box under a resting reply
         // sending into a conversation nobody started.
-        _openSid = sessionId; _openTitle = sessionTitle
+        if (!prompting) { _openSid = sessionId; _openTitle = sessionTitle; _newHint() }
         if (fresh || sessionId === "") newSession()
+        listOpen = false
         prompting = true
+        // A finished reply that was on screen rests behind the orb, so Esc
+        // here closes the island instead of uncovering it. One with a queue
+        // behind it does not: the queue runs when it is dismissed.
+        if (phase === "result" && current && current.kind === "reply" && !queue.length) {
+            hidden = true; _parked = false; resting = true
+        }
         listSessions()
+        refreshModels()
         warm()
     }
 
@@ -176,8 +298,12 @@ Singleton {
         }
         if (voice && voxState !== "idle") _vox("cancel")
         voice = false
+        listOpen = false
+        _histFor = ""
         prompting = false
+        previewMood = ""
         attachments = []
+        cancelled()
         _closeIfDone()
     }
 
@@ -186,13 +312,13 @@ Singleton {
         if (!prompting) return
         if (text === "" && !attachments.length) { cancel(); return }
         voice = false
+        listOpen = false
+        _histFor = ""
+        // Before prompting goes, or the card is null for one binding pass and
+        // the island starts to close.
+        _enqueue({ text: text, sid: sessionId, title: sessionTitle, files: _takeFiles() })
+        hidden = false                  // busy: show the words with "1 queued"
         prompting = false
-        root.launched()
-        const job = { text: text, sid: sessionId, files: _takeFiles() }
-        // A finished reply is simply replaced by the next one.
-        if (phase === "result") { _clear(); phase = "idle" }
-        if (phase === "idle") _start(job, true)
-        else queue = queue.concat([job])
     }
 
     // The reply box under a finished answer (Bar.qml): the same as sending
@@ -201,26 +327,32 @@ Singleton {
     function followUp(text) {
         text = String(text || "").trim()
         if (!enabled || (text === "" && !attachments.length)) return
-        const job = { text: text, sid: sessionId, files: _takeFiles() }
-        if (phase === "result") { _clear(); phase = "idle" }
-        if (phase === "idle") _start(job, false)
-        else queue = queue.concat([job])
+        _enqueue({ text: text, sid: sessionId, title: sessionTitle, files: _takeFiles() })
     }
 
-    function _start(job, fly) {
+    // Behind whatever is already waiting. A finished reply is simply replaced.
+    function _enqueue(job) {
+        queue = queue.concat([job])
+        if (phase === "result") { _clear(); phase = "idle" }
+        if (phase !== "idle") return
+        const next = queue[0]
+        queue = queue.slice(1)
+        _start(next)
+    }
+
+    // The conversation the running turn belongs to. Not always sessionId: the
+    // home card can be open on another one while this runs.
+    property string _runSid: ""
+    function _start(job) {
         _clear()
+        previewMood = ""
+        _runSid = job.sid
+        if (!prompting && sessionId !== job.sid) { sessionId = job.sid; sessionTitle = job.title || "" }
         query = job.text
         queryFiles = (job.files || []).map(f => f.split("/").pop())
-        phase = fly ? "launch" : "working"
+        phase = "working"
         _status()
         _send(job)
-    }
-
-    // The flight has landed in the bar. A reply may already be waiting.
-    function landed() {
-        if (phase !== "launch") return
-        phase = "working"
-        if (_pending) { const p = _pending; _pending = null; _show(p) }
     }
 
     // A finished reply clicked away (or Esc, or a tenant opening) RESTS
@@ -238,6 +370,9 @@ Singleton {
     // A queue waiting on this card still runs the moment it is clicked away.
     property bool resting: false
     function dismiss() {
+        // The home card goes, and what is under it too, except an approval:
+        // it has not been seen yet, so this click cannot be the answer to it.
+        if (prompting) { cancel(); if (approvals.length) return }
         // Clicking away from a command is a no: it is the answer that changes
         // nothing, and the run is blocked until there is one.
         if (approvals.length) { deny(); return }
@@ -263,7 +398,7 @@ Singleton {
         if (queue.length) {                     // the next one goes the moment this is done
             const next = queue[0]
             queue = queue.slice(1)
-            _start(next, false)
+            _start(next)
         } else _closeIfDone()
     }
 
@@ -299,6 +434,80 @@ Singleton {
             return
         }
         if (current) dismiss()
+    }
+
+    // SUPER+SHIFT+A (`ipc call jarvis peek`): the current chat, open or shut
+    // (Ahaan, 2026-12-22: "supershiftA opens the current chat"). It was the
+    // orb's click and did nothing without an orb. Now with nothing in the bar
+    // the last conversation comes back on its last reply, after a restart too
+    // (chat.py history), and a chat with none opens the home card on it.
+    function showCurrent() {
+        if (!enabled) return
+        if (prompting) {
+            const fresh = _openSid !== "" && sessionId !== _openSid
+            cancel()
+            if (!fresh || (current && !hidden)) return     // it was on it already: shut
+        }
+        if (busy || current) { orbClicked(); return }
+        const s = sessions.find(x => x.id === sessionId)
+        if (s) openChat(s)
+        else open(false, false)
+    }
+
+    // ── going into a chat ───────────────────────────────────────────────
+    // On its last reply, with the reply box, and Left / Right through the
+    // earlier ones. While another turn runs there is one card and it is that
+    // turn's, so the home card stays up on the picked chat instead, and what
+    // is sent from it waits its turn.
+    property string _histFor: ""
+    property string _histTitle: ""
+    function openChat(s) {
+        if (busy || queue.length || approvals.length) {
+            if (!prompting) open(false, false)
+            useSession(s)
+            return
+        }
+        _histFor = s.id; _histTitle = s.title || ""
+        const have = _store[s.id]
+        if (have && have.length) { _showChat(s.id, have); return }
+        histProc.running = false
+        histProc.command = ["python3", root.chat, "history", s.id]
+        histProc.running = true
+    }
+    function _showChat(sid, list) {
+        if (_histFor !== sid) return            // cancelled, or another picked since
+        _histFor = ""
+        if (!list.length || busy || queue.length) {
+            if (!prompting) open(false, false)
+            useSession({ id: sid, title: _histTitle })
+            return
+        }
+        if (voice && voxState !== "idle") _vox("cancel")
+        voice = false
+        _keep(sid, list)
+        _clear()
+        sessionId = sid; sessionTitle = _histTitle
+        replies = list
+        viewing = list.length - 1
+        phase = "result"
+        // Cross-fade and glide, as stepping through the replies does. Under
+        // the home card this changes nothing yet; prompting going is the swap.
+        browsing = true
+        current = list[viewing]
+        prompting = false
+        browsing = false
+        warm()
+    }
+    Process {
+        id: histProc
+        stdout: StdioCollector {
+            onStreamFinished: {
+                let d
+                try { d = JSON.parse(text) } catch (e) { return }
+                root._showChat(d.session, d.replies || [])
+            }
+        }
+        stderr: StdioCollector {}
     }
 
     // ── sessions ────────────────────────────────────────────────────────
@@ -348,7 +557,7 @@ Singleton {
         }
         stderr: StdioCollector {}
     }
-    Component.onCompleted: listSessions()
+    Component.onCompleted: { listSessions(); refreshModels() }
 
     // ── the status line ─────────────────────────────────────────────────
     property bool hidden: false
@@ -364,9 +573,19 @@ Singleton {
                                   "Puzzling", "Wrangling", "Conjuring", "Fiddling", "Dazzling", "Marinating"]
     readonly property var steps: ({
         "WebSearch": "Searching the web", "WebFetch": "Reading a page", "web_search": "Searching the web",
-        "web_fetch": "Reading a page", "Read": "Reading a file", "Glob": "Looking through your projects",
-        "Grep": "Looking through your projects", "Bash": "Running a command" })
+        "web_fetch": "Reading a page", "web": "Searching the web",
+        // jarvis/broker.py's tools, then `desktop`'s actions by their own names.
+        "read": "Reading", "find": "Looking through your files", "study": "Reading all of it", "write": "Writing",
+        "edit": "Editing", "bash": "Running a command", "look": "Looking at your screen", "desktop": "On it",
+        "todo": "Checking your tasks", "reminder": "Checking your reminders", "agenda": "Checking your day",
+        "calendar": "Opening your calendar", "notes": "Opening your notes", "gita": "Opening the Gita", "docs": "Reading the manual",
+        "open_url": "Opening a page", "open_app": "Opening an app", "open_file": "Opening a file", "files": "Moving files",
+        "music": "On the music", "play_spotify": "Putting it on", "queue_music": "Lining it up", "settings": "In your settings",
+        "wallpaper": "Changing the wallpaper", "screenshot": "Taking a screenshot", "record": "Recording" })
+    // chat.py's own words for a step ("Read 3 of 12 parts") win over these.
+    property string stepLabel: ""
     function _status() {
+        if (stepLabel) { status = stepLabel + "…"; return }
         if (stepTool && steps[stepTool]) { status = steps[stepTool] + "…"; return }
         let v = status
         while (v === status) v = verbs[Math.floor(Math.random() * verbs.length)] + "…"
@@ -375,6 +594,7 @@ Singleton {
     Timer {
         interval: 1100; repeat: true
         running: root.phase === "working" && root.live === ""
+        // A labelled step stays until the next one: it is a count going up.
         onTriggered: { root.stepTool = ""; root._status() }
     }
 
@@ -540,21 +760,19 @@ Singleton {
     }
 
     // ── internals ───────────────────────────────────────────────────────
-    property var _pending: null
-
     function _clear() {
         query = ""; queryFiles = []; current = null; selected = 0; live = ""; hidden = false; _parked = false; resting = false
-        awaitingPassword = false; _pending = null; stepTool = ""; liveSealed = false
+        awaitingPassword = false; stepTool = ""; stepLabel = ""; liveSealed = false
     }
 
     function _event(line) {
         let e
         try { e = JSON.parse(line) } catch (err) { console.warn("eve: bad line:", line); return }
-        if (e.ev === "step") { root.stepTool = e.tool || ""; root._status() }
-        else if (e.ev === "delta") { root.live = e.text || ""; root.liveSealed = !!e.sealed }
+        if (e.ev === "step") { root.stepTool = e.tool || ""; root.stepLabel = e.label || ""; root._status() }
+        else if (e.ev === "delta") { root.stepLabel = ""; root.live = e.text || ""; root.liveSealed = !!e.sealed }
         else if (e.ev === "approve") { if (!root.approvals.length) root._startPick(e); root.approvals = root.approvals.concat([e]); root.hidden = false; root._raiseNext() }
         else if (e.ev === "result") {
-            if (e.kind === "reply") { e.query = root.query; e.attached = root.queryFiles; root.sessionTitle = e.title || root.sessionTitle }
+            if (e.kind === "reply") { e.query = root.query; e.attached = root.queryFiles; if (root._runSid === root.sessionId) root.sessionTitle = e.title || root.sessionTitle }
             root._result = e
         }
         else if (e.ev === "done") _finish()
@@ -562,12 +780,11 @@ Singleton {
     property var _result: null
 
     function _finish() {
-        const card = _result || { kind: "error", msg: "Claude didn't answer" }
+        const card = _result || { kind: "error", msg: providerName(provider) + " didn't answer" }
         _result = null
         approvals = []
         listSessions()
-        if (phase === "launch") _pending = card     // still flying: show it on landing
-        else _show(card)
+        _show(card)
     }
 
     // Another tenant holding the island (todo, calendar, reminders, music,
@@ -612,7 +829,7 @@ Singleton {
     // and read as choppy: Ahaan, 2026-11-13.)
     property bool browsing: false
     function browse(d) {
-        if (phase !== "result" || !current || current.kind !== "reply" || queue.length) return false
+        if (prompting || phase !== "result" || !current || current.kind !== "reply" || queue.length) return false
         const i = Math.max(0, Math.min(replies.length - 1, viewing + d))
         if (i === viewing || !replies[i]) return false
         viewing = i
@@ -622,16 +839,24 @@ Singleton {
         return true
     }
 
+    // Only the 3 newest conversations: each holds whole answers.
+    function _keep(sid, list) {
+        const st = Object.assign({}, _store)
+        delete st[sid]                  // back in as the newest
+        st[sid] = list
+        const ids = Object.keys(st)
+        if (ids.length > 3) delete st[ids[0]]
+        _store = st
+    }
+
     function _show(card) {
         if (card.kind === "reply") {
-            replies = replies.concat([card]).slice(-30)
-            viewing = replies.length - 1
-            const st = Object.assign({}, _store)
-            st[sessionId] = replies
-            // Only the 3 newest conversations: each holds whole answers.
-            const ids = Object.keys(st)
-            if (ids.length > 3) delete st[ids[0]]
-            _store = st
+            const sid = _runSid || sessionId
+            const list = (_store[sid] || []).concat([card]).slice(-30)
+            _keep(sid, list)
+            // The home card may be up on another chat: leave it there.
+            if (!prompting && sessionId !== sid) { sessionId = sid; sessionTitle = card.title || "" }
+            if (sessionId === sid) { replies = list; viewing = list.length - 1 }
         }
         current = card
         hidden = islandTaken            // an error too: the orb's mood says it, for its 4 s
@@ -683,16 +908,20 @@ Singleton {
     // Staying up saves TIME, not tokens — each turn still sends the whole
     // conversation; what makes that cheap is the API's prompt cache
     // (~5 min), which works the same whether the process stayed up or not.
-    property string _liveKey: ""                 // model|session of the running one
-    property var _want: null                     // { key, sid, model } to start next
+    property string _liveKey: ""                 // provider|model:effort|session of the running one
+    property var _want: null                     // { key, sid, provider, model } to start next
     property var _outbox: []                     // lines waiting for it to be up
 
-    function warm() { _ensure(root.sessionId) }
+    // Never mid-turn: _ensure restarts Claude for another session, and the
+    // home card opened on a new chat while she worked would have killed the
+    // turn it was opened over. The queued message starts its own (_send).
+    function warm() { if (!busy) _ensure(root.sessionId) }
     function _ensure(sid) {
         if (!enabled || !sid) return
-        const key = root.model + "|" + sid
+        const pick = root.model + ":" + root.effort
+        const key = root.provider + "|" + pick + "|" + sid
         if (liveProc.running && _liveKey === key) return
-        _want = { key: key, sid: sid, model: root.model }
+        _want = { key: key, sid: sid, provider: root.provider, model: pick }
         if (liveProc.running) liveProc.running = false     // onRunningChanged starts the new one
         else _launch()
     }
@@ -710,7 +939,7 @@ Singleton {
         const w = _want
         _want = null
         _liveKey = w.key
-        liveProc.command = ["python3", root.chat, "serve", w.model, w.sid]
+        liveProc.command = ["python3", root.chat, "serve", w.provider, w.model, w.sid]
         liveProc.running = true
     }
     function _send(job) {
@@ -743,14 +972,10 @@ Singleton {
             // turns is normal; mid-turn it is a failure to report.
             if (root._interrupted) {
                 root._interrupted = false
-                const card = { kind: "error", msg: "Interrupted", interrupted: true }
-                if (root.phase === "launch") root._pending = card
-                else root._show(card)
+                root._show({ kind: "error", msg: "Interrupted", interrupted: true })
             } else if (root.busy && !root._want) {
                 console.warn("chat.py serve ended mid-turn:", liveErr.text)
-                const card = { kind: "error", msg: "Something went wrong — see the shell log" }
-                if (root.phase === "launch") root._pending = card
-                else root._show(card)
+                root._show({ kind: "error", msg: "Something went wrong — see the shell log" })
             }
         }
     }
@@ -795,7 +1020,7 @@ Singleton {
     // SUPER+A (`ipc call jarvis voice`). Closed: a new conversation, listening,
     // the same way SUPER+SPACE is the new-conversation key. Listening: stop, so
     // the words can be read and edited before Enter (Enter alone stops AND
-    // sends; see Jarvis.qml send()). Otherwise, pill already up: dictate into
+    // sends; see Bar.qml jarvisCatch.send()). Otherwise, pill already up: dictate into
     // it, at the cursor, keeping what is there.
     function listen() {
         if (!enabled) return

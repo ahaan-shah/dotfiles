@@ -1,5 +1,0 @@
-change this in /etc/security/faillock.conf
-
-deny = 20
-fail_interval = 600
-unlock_time = 120

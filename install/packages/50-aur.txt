@@ -22,10 +22,7 @@ aur:brave-bin             # youtube.desktop launches it
 aur:zen-browser-bin       # mimeapps.list: http, https, text/html
 aur:vscodium-bin
 aur:rstudio-desktop-bin
-aur:fum-bin               # ~/.config/fum is deployed
-aur:cliamp
 aur:clock-tui
-aur:nomacs
 aur:python-pywalfox       # AUR as well, same failure, same fix.
                           #   finder/apply-wallpaper.sh calls `pywalfox update`
                           #   as one step of the theme fan-out, so Firefox

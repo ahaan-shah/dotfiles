@@ -1,0 +1,30 @@
+{
+  "name": "Pebble",
+  "mode": "light",
+  "source": "hyprahaan, 2026-12-22",
+  "wallpaper": "None",
+  "alpha": "100",
+  "special": {
+    "background": "#e2e0da",
+    "foreground": "#33332f",
+    "cursor": "#33332f"
+  },
+  "colors": {
+    "color0": "#e2e0da",
+    "color1": "#95483f",
+    "color2": "#50683f",
+    "color3": "#775f27",
+    "color4": "#4a6279",
+    "color5": "#75546f",
+    "color6": "#3d6867",
+    "color7": "#51514b",
+    "color8": "#84837b",
+    "color9": "#69757a",
+    "color10": "#5f784e",
+    "color11": "#887038",
+    "color12": "#5b7389",
+    "color13": "#85647f",
+    "color14": "#4d7977",
+    "color15": "#262623"
+  }
+}

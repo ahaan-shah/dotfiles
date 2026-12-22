@@ -54,7 +54,7 @@ Scope {
         color: "transparent"
         anchors { top: true; left: true; right: true; bottom: true }
         exclusionMode: ExclusionMode.Ignore
-        WlrLayershell.layer: WlrLayer.Top
+        WlrLayershell.layer: PanelLayer.layer
         WlrLayershell.namespace: "quickshell-notifications"
         // OnDemand, never Exclusive (Todo.qml has the history).
         WlrLayershell.keyboardFocus: NotifState.open ? WlrKeyboardFocus.OnDemand : WlrKeyboardFocus.None

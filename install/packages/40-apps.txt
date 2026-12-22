@@ -19,8 +19,6 @@ libreoffice-still
 obsidian
 zathura
 zathura-pdf-mupdf
-apostrophe
-gnome-text-editor         # mimeapps.list: text/plain, text/x-shellscript
 
 # ── development ──────────────────────────────────────────────────────────
 go
@@ -41,12 +39,8 @@ dysk
 minicom
 
 # ── GNOME utilities ──────────────────────────────────────────────────────
-gnome-calculator
-gnome-calendar
-gnome-clocks
 gnome-disk-utility
 snapshot
-gradia
 
 # ── printing ─────────────────────────────────────────────────────────────
 cups
@@ -107,3 +101,7 @@ syntax-highlighting
 tailscale                 # not enabled here either; it needs your login
 uv
 virtiofsd
+wayvnc                    # screen sharing over Tailscale: hyprland.lua starts
+                          #   wayvnc-tailscale.sh at login, and without this it
+                          #   loops on "command not found". Was in no list until
+                          #   2026-12-22. Useless without tailscale, so it is here

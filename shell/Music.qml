@@ -52,7 +52,7 @@ Scope {
         color: "transparent"
         anchors { top: true; left: true; right: true; bottom: true }
         exclusionMode: ExclusionMode.Ignore
-        WlrLayershell.layer: WlrLayer.Top
+        WlrLayershell.layer: PanelLayer.layer
         WlrLayershell.namespace: "quickshell-music"
         // OnDemand, never Exclusive — the todo list's measurement: Hyprland
         // routes every click to an Exclusive layer whatever its mask says.

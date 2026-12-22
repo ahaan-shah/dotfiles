@@ -147,12 +147,19 @@ QtObject {
     }
 
     function open(path, isDir) {
-        // inode/directory's xdg default handler is codium.desktop on this
-        // system (confirmed via `xdg-mime query default inode/directory`),
-        // so a bare xdg-open on a folder opens it in VSCodium instead of a
-        // file manager. Route directories to nautilus directly; files still
-        // go through xdg-open so each file type's real default app is used.
-        openProc.command = isDir ? ["nautilus", path] : ["xdg-open", path]
+        // Folders go to filefinder by name, not through xdg-open: whichever editor
+        // was installed last can claim inode/directory (it was codium.desktop once,
+        // and folders opened in VSCodium). It was nautilus by name until 2026-12-22,
+        // when that was no longer installed and picking a folder did nothing at all.
+        // xdg-open is the fallback for a machine without filefinder.
+        //
+        // Detached, both kinds. Run directly, the app WAS openProc: it stayed
+        // `running` for as long as the window was open, so the next pick was a no-op,
+        // and reloading the shell closed the window.
+        openProc.command = ["sh", "-c",
+            'if [ "$2" = dir ] && command -v filefinder >/dev/null; then set -- filefinder --gui "$1"; '
+            + 'else set -- xdg-open "$1"; fi; setsid "$@" </dev/null >/dev/null 2>&1 &',
+            "sh", path, isDir ? "dir" : "file"]
         openProc.running = true
     }
     property var openProc: Process { id: openProc; running: false }
