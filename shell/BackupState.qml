@@ -4,8 +4,8 @@ import QtQuick
 import Quickshell.Io
 
 // The config backup (Settings -> System -> Backup -> Desktop configs), as the bar
-// shows it: the centre island drops as it does for a reminder, a bar fills outward
-// from its middle, and a check says it is done (Ahaan, 2026-12-22).
+// shows it: the centre island drops as it does for a reminder, a bar fills, and a
+// check says it is done (Ahaan, 2026-12-22).
 //
 // scripts/config-backup.sh does the work and reports over IPC (Bar.qml, "backup").
 // It runs detached, so SUPER+K in the middle neither stops it nor loses it: the next
@@ -30,6 +30,21 @@ QtObject {
                                  : shownResult === "none" ? "Already backed up"
                                  : shownResult === "fail" ? "Config backup stopped"
                                  : label
+
+    // ── the first time ────────────────────────────────────────────────────
+    // No repo, login or commit identity yet: the row opens scripts/backup-setup.sh in
+    // a terminal instead of the message page, and that runs the first backup itself.
+    // Asked each time Settings opens; nothing in it goes over the network.
+    property bool needsSetup: false
+    function check() {
+        checkProc.command = [Settings.scriptDir + "/config-backup.sh", "--check"]
+        checkProc.running = true
+    }
+    property var _checkProc: Process {
+        id: checkProc
+        running: false
+        onExited: code => root.needsSetup = code === 4
+    }
 
     // ── the message ───────────────────────────────────────────────────────
     // Stamped when the page opens, so what is greyed out in the box is what gets used.
@@ -68,6 +83,8 @@ QtObject {
     }
     function done(kind, why) {
         watchdog.stop(); creep.stop()
+        // The setup has opened in a terminal and takes it from there.
+        if (kind === "setup") { needsSetup = true; running = false; dismiss(); return }
         running = false; tucked = false
         detail = why
         result = kind === "ok" || kind === "none" ? kind : "fail"

@@ -350,9 +350,22 @@ echo
 hits=$(grep -rIE --exclude-dir=.git --exclude=policy.py --exclude=privacy.py \
         -e '(psk|password|passwd|api[_-]?key|secret|token)[[:space:]]*=[[:space:]]*["'"'"']?[A-Za-z0-9/+_.-]{8,}' \
         -e 'BEGIN [A-Z ]*PRIVATE KEY' \
-        -e '\b(ghp|gho|ghs|sk|xoxb|xoxp)-[A-Za-z0-9]{16,}' \
         "$DOTDIR" 2>/dev/null \
       | grep -vE '\$\{?[A-Za-z_]|shq\(|root\.|\+ *"|nmcli|wifi-sec|placeholder|= *""' || true)
+
+# Tokens that say what they are, wherever they stand: GitHub, Slack, and the sk- keys of
+# the AI services. Until 2026-12-22 this was one pattern in the list above that wanted a
+# dash after ghp and no dash inside the rest, so a real GitHub token (ghp_...) and a real
+# sk-ant-... key both walked past it. A search of its own because that list's exceptions
+# are for code that mentions passwords: a line with $HOME on it is no reason to let a
+# whole token through.
+tokens=$(grep -rIE --exclude-dir=.git --exclude=policy.py --exclude=privacy.py \
+        -e '\bgh[pousr]_[A-Za-z0-9]{20,}' \
+        -e '\bgithub_pat_[A-Za-z0-9_]{20,}' \
+        -e '\bxox[abeprs]-[A-Za-z0-9-]{16,}' \
+        -e '\bsk-[A-Za-z0-9_-]{20,}' \
+        "$DOTDIR" 2>/dev/null || true)
+[ -z "$tokens" ] || hits="$tokens${hits:+$'\n'$hits}"
 
 if [ -n "$hits" ]; then
     echo "!! POSSIBLE SECRET FOUND — review before committing:"

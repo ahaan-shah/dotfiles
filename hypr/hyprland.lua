@@ -1497,7 +1497,7 @@ hl.window_rule({
 hl.window_rule({
     name   = "settings-tools-float",
     match  = { class = "^(kitty)$",
-               title = "^(pkg-install|pkg-aur-install|pkg-remove|flatpak-install|flatpak-remove|system-update|webapp-install|webapp-remove)$" },
+               title = "^(pkg-install|pkg-aur-install|pkg-remove|flatpak-install|flatpak-remove|system-update|webapp-install|webapp-remove|backup-setup)$" },
     center = true,
     size   = {"(monitor_w*0.72)", "(monitor_h*0.75)"},
 })

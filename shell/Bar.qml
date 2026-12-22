@@ -802,7 +802,7 @@ Scope {
     //  SHELL-QUOTING + nmcli TERSE-OUTPUT PARSING                            //
     //========================================================================//
     // Everything below feeds SSIDs straight into `sh -c`, and this machine's
-    // saved networks include spaces and emoji ("Pancake 🥞✨"), so nothing may
+    // saved networks include spaces and emoji ("CafeWifi🥞✨"), so nothing may
     // ever be interpolated unquoted.
     function shq(s) { return "'" + String(s).replace(/'/g, "'\\''") + "'"; }
 
@@ -907,7 +907,7 @@ Scope {
     // or "". wifiSsid used to be set as soon as nmcli listed a network as
     // ACTIVE, which it does from association on, so a link stuck without an
     // address read as connected (Ahaan's screenshot, 2026-12-11: full Wi-Fi
-    // icon while iBus@MAHE sat in ip-config for 26 s with no lease, after
+    // icon while PhoneHotspot sat in ip-config for 26 s with no lease, after
     // iwd fell back to it from a failed connect). Now wifiSsid needs NM's
     // device state 100 (activated); 40-90 is this.
     property string wifiLinkingSsid: ""
@@ -1003,7 +1003,7 @@ Scope {
         id: wifiProfilesProc
         command: ["sh", "-c",
             // Most recently used first: with duplicates (this machine had
-            // Airtel_para_1257 plus four numbered copies, from the old
+            // HomeWifi plus four numbered copies, from the old
             // `device wifi connect` path) the first one per SSID wins below,
             // and that should be the profile that last worked, not the
             // oldest.
@@ -5680,7 +5680,7 @@ Scope {
                     // "linking": associated (operstate up) but no global
                     // address yet. operstate alone read as connected for a
                     // link with no DHCP lease (Ahaan's screenshot,
-                    // 2026-12-11: iBus@MAHE stuck in ip-config), so that
+                    // 2026-12-11: PhoneHotspot stuck in ip-config), so that
                     // case now draws the glyph at 40%.
                     baseColor: netState === "linking" ? Qt.rgba(root.col7.r, root.col7.g, root.col7.b, 0.4) : root.col7
 

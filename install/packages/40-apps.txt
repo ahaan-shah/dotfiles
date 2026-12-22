@@ -84,7 +84,6 @@ efibootmgr
 ffmpegthumbnailer
 fuzzel
 ggml-vulkan               # llama-cpp's backend; a provider it would otherwise prompt for
-github-cli
 gitleaks
 gst-libav
 inxi

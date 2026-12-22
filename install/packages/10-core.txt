@@ -197,6 +197,8 @@ fastfetch
 # ── build toolchain (needed for yay + hyprpm plugin builds) ───────────
 base-devel
 git
+github-cli                # `gh`: scripts/backup-setup.sh signs in to GitHub with it. Core and
+                          # not an app, or leaving it out breaks Settings -> System -> Backup
 cmake
 meson
 rsync

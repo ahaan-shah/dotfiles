@@ -1,7 +1,8 @@
 import QtQuick
 
-// The config backup in the centre island: a line of text over a bar that fills outward
-// from its middle, both ways at once. BackupState has the rest.
+// The config backup in the centre island: a line of text over a bar that fills left to
+// right. It filled outward from its middle for its first evening; Ahaan, 2026-12-22:
+// "Can it just be towards the right?" BackupState has the rest.
 Item {
     id: drop
     property real fontSize: 14
@@ -46,7 +47,7 @@ Item {
             height: 4; radius: 2
             color: Theme.alpha(Theme.col7, 0.16)
             Rectangle {
-                anchors.centerIn: parent
+                anchors.left: parent.left
                 width: track.width * Math.min(100, BackupState.pct) / 100
                 height: parent.height; radius: 2
                 color: drop.tint

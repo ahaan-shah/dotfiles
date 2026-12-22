@@ -1245,6 +1245,9 @@ QtObject {
 
         if (key === "system/backup" && r.id === "configs" && BackupState.running)
             return { id: r.id, icon: r.icon, title: r.title, kind: r.kind, sub: r.sub, trail: "running" }
+        // Nothing to back up to yet: Enter opens the setup rather than the message.
+        if (key === "system/backup" && r.id === "configs" && BackupState.needsSetup)
+            return { id: r.id, icon: r.icon, title: r.title, kind: "action", trail: "set up github first" }
 
         if (key === "theme/palette") return root._paletteRow(r)
 
@@ -1540,6 +1543,7 @@ QtObject {
         // rather than trusting what it last saw.
         if (key === "system" || key === "system/powerprofile") PowerProfiles.refresh()
         if (key === "system" || key === "system/power") PowerMenu.refresh()
+        if (key === "system/backup") BackupState.check()
         if (key === "system/backup/configs") BackupState.stamp()
         // A screen can be plugged in or out with the menu open, and a change
         // on one screen's page moves another's (arrangement). Re-read without
@@ -1866,6 +1870,7 @@ QtObject {
         // Cheap for the same reason (one `powerprofilesctl get`), and the
         // System page's own row names the profile in force.
         PowerProfiles.refresh()
+        BackupState.check()
     }
 
     // KEY="value" lines from firewall.sh status — every one of them an
@@ -2726,6 +2731,8 @@ QtObject {
         // are left in place: nothing calls them now, and they are the way back.
         case "system/about":    AboutState.open(); break
         case "system/backup/files": return false      // not built yet
+        // Only while BackupState.needsSetup; otherwise the row is a page.
+        case "system/backup/configs": root._term("backup-setup", "backup-setup.sh", false); break
 
         case "security/passwd":
             root.changePasswordRequested()

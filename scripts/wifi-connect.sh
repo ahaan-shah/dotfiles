@@ -32,7 +32,7 @@
 #     classify() below.
 #  3. DUPLICATE PROFILES. `nmcli device wifi connect SSID password X` makes a
 #     new profile named "SSID 1", "SSID 2"... whenever the existing one does not
-#     match exactly; this machine had Airtel_para_1257 and four numbered
+#     match exactly; this machine had HomeWifi and four numbered
 #     copies. A new network now gets exactly one profile from `connection add`,
 #     a known one is modified in place, and a profile made here and never
 #     brought up is deleted again.

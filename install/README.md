@@ -19,7 +19,8 @@ What only you can do afterwards, because it is yours and does not travel:
 |---|---|
 | EVE and Claude Code | `claude` in a terminal, log in. EVE needs nothing else. Until then her card says `Not logged in` |
 | Fingerprints | `~/.config/dotfiles/install/install.sh --only fingerprint`, at the sensor |
-| Wifi, browser logins, git identity, SSH keys | Your accounts. Never in the mirror |
+| Backup to GitHub | Settings, System, Backup, Desktop configs. The first time it opens a terminal that signs you in, sets the git identity and picks or makes the repo |
+| Wifi, browser logins, SSH keys | Your accounts. Never in the mirror |
 | `magpie`, `opentern`, `spotsie`, `wwrite`, `herdr-app` | Built from your own repos, in no package. Their launcher rows and dock pins are dropped until they exist, and the run names them at the end |
 
 `--interactive` asks at each decision instead of taking the default. `--yes` asks

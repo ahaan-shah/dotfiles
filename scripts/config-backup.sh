@@ -14,6 +14,11 @@
 #
 # The bar is told how far this has got over IPC ("backup" in Bar.qml) rather than by a
 # pipe, because Settings starts it detached: SUPER+K half way through must not kill it.
+#
+# The first time on a machine there may be no repo, login or identity to do this with.
+# backup-setup.sh asks for those in a terminal and then runs this itself, reading the
+# same reports as lines (BACKUP_REPORT=lines).
+#   config-backup.sh --check    0: ready to go, 4: the setup is needed
 set -uo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -22,16 +27,58 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 SHELL_DIR="${HYPRAHAAN_SHELL:-$HERE/../shell}"
 DOTDIR="${DOTFILES_DIR:-$HOME/.config/dotfiles}"
 BACKUP_SCRIPT="${BACKUP_SCRIPT:-$HERE/backup_configs.sh}"
+REPORT="${BACKUP_REPORT:-bar}"
+
+g() { git -C "$DOTDIR" "$@" 9>&-; }
+
+# Is anything missing that backup-setup.sh would ask for? Settings asks this every time
+# it opens, so it stays off the network and never asks a helper for the login: gh's
+# tokens rotate, and its help warns that interrupting a refresh loses the login. One
+# that has stopped working is found by the push, which opens the setup as well.
+needs_setup() {
+    local b r url helper
+    # Not rev-parse, which would be satisfied by a repo further up, such as one in ~.
+    [ -e "$DOTDIR/.git" ] || return 0
+    # The setup was stopped before its backup was up: it starts over.
+    [ -z "$(g config hyprahaan.setup)" ] || return 0
+    b="$(g symbolic-ref -q --short HEAD)" || return 1       # detached: said further down
+    g rev-parse '@{u}' >/dev/null 2>&1 || return 0
+    r="$(g config "branch.$b.remote")"
+    [ "$r" != installer ] || return 0
+    [ -n "$(g config user.name)" ] && [ -n "$(g config user.email)" ] || return 0
+    url="$(g remote get-url --push "$r" 2>/dev/null)" || return 0
+    case "$url" in https://github.com/*) ;; *) return 1 ;; esac
+    helper="$(g config --get-urlmatch credential.helper https://github.com)"
+    case "$helper" in
+        "")     return 0 ;;
+        *gh*auth*git-credential*)
+                ! grep -qs 'github\.com' "${GH_CONFIG_DIR:-${XDG_CONFIG_HOME:-$HOME/.config}/gh}/hosts.yml" ;;
+        store)  ! grep -qs '@github\.com' "$HOME/.git-credentials" "${XDG_CONFIG_HOME:-$HOME/.config}/git/credentials" ;;
+        *)      return 1 ;;
+    esac
+}
+open_setup() { setsid kitty --title backup-setup -e "$HERE/backup-setup.sh" "$@" </dev/null >/dev/null 2>&1 9>&- & }
+
+if [ "${1:-}" = "--check" ]; then
+    needs_setup && exit 4
+    exit 0
+fi
+
 MSG="${1:-}"
 [ -n "$MSG" ] || MSG="config backup $(date '+%Y-%m-%d %H:%M')"
 
 # fd 9 is the lock and git must not inherit it: a commit can leave `git gc` running
 # in the background, which would hold the lock long after this has finished.
 exec 9>"${XDG_RUNTIME_DIR:-/tmp}/hyprahaan-config-backup.lock"
-flock -n 9 || exit 0
+flock -n 9 || {
+    [ "$REPORT" = lines ] && printf 'done\tfail\tAnother backup is still running.\n'
+    exit 0
+}
 
-say() { timeout 5 qs -p "$SHELL_DIR" ipc call backup "$@" >/dev/null 2>&1 9>&- || true; }
-g()   { git -C "$DOTDIR" "$@" 9>&-; }
+say() {
+    if [ "$REPORT" = lines ]; then (IFS=$'\t'; printf '%s\n' "$*"); return; fi
+    timeout 5 qs -p "$SHELL_DIR" ipc call backup "$@" >/dev/null 2>&1 9>&- || true
+}
 
 LOG="$(mktemp)"
 ended=0
@@ -40,7 +87,7 @@ ended=0
 finish() {
     ended=1
     say done "$1" "$2"
-    [ "$1" = fail ] && notify-send -a "Config backup" "Config backup stopped" "$2" 9>&-
+    [ "$1" = fail ] && [ "$REPORT" = bar ] && notify-send -a "Config backup" "Config backup stopped" "$2" 9>&-
     rm -f "$LOG"
     [ "$1" = fail ] && exit 1
     exit 0
@@ -49,10 +96,20 @@ trap '[ "$ended" = 1 ] || finish fail "It was interrupted. Nothing more was uplo
 trap 'exit 1' TERM INT HUP
 
 # ── can this repo be pushed at all? asked before copying anything ─────────
+# Settings opens the setup itself. This is for a press that beat its check.
+if [ "$REPORT" = bar ] && needs_setup; then
+    open_setup
+    finish setup ""
+fi
 GITDIR="$(g rev-parse --absolute-git-dir 2>/dev/null)" \
     || finish fail "$DOTDIR is not a git repo."
-g rev-parse --abbrev-ref '@{u}' >/dev/null 2>&1 \
-    || finish fail "The dotfiles repo is not on a branch that goes to GitHub."
+g symbolic-ref -q HEAD >/dev/null || finish fail "The dotfiles repo is not on a branch."
+# The first push of a repo the setup has just made is the one that sets its upstream.
+to=()
+g rev-parse '@{u}' >/dev/null 2>&1 || to=(-u origin HEAD)
+# git leaves its lock files behind when the power goes in the middle of a commit, and
+# refuses to work until they are gone. One from before this boot has no owner left.
+find "$GITDIR" -name '*.lock' ! -newermt "@$(awk '/^btime/ {print $2}' /proc/stat)" -delete 2>/dev/null
 if [ -d "$GITDIR/rebase-merge" ] || [ -d "$GITDIR/rebase-apply" ] || [ -f "$GITDIR/MERGE_HEAD" ]; then
     finish fail "The dotfiles repo is in the middle of a merge. Finish that first."
 fi
@@ -93,6 +150,8 @@ if ! g diff --cached --quiet; then
     g commit -q -m "$MSG" >/dev/null 2>&1 || finish fail "git could not make the commit. Nothing was uploaded."
 fi
 
+g rev-parse -q --verify HEAD >/dev/null || finish fail "Nothing was copied, so there is nothing to upload."
+
 # Not "did this run commit?": a push that failed last time left its commit here, and
 # this is the run that delivers it.
 [ "$(g rev-list --count '@{u}..HEAD' 2>/dev/null)" = 0 ] && finish none "Nothing changed since the last one"
@@ -100,7 +159,9 @@ fi
 # ── push ──────────────────────────────────────────────────────────────────
 # There is no terminal to ask in, so a missing login has to fail rather than wait.
 say step 74 97 "Uploading to GitHub"
-err="$(GIT_TERMINAL_PROMPT=0 GIT_ASKPASS=true SSH_ASKPASS=true LC_ALL=C timeout 900 git -C "$DOTDIR" push 2>&1 9>&-)"
+# --foreground keeps the push in this process group, which is what backup-setup.sh stops
+# when its window is closed; by default timeout moves into one of its own.
+err="$(GIT_TERMINAL_PROMPT=0 GIT_ASKPASS=true SSH_ASKPASS=true LC_ALL=C timeout --foreground 900 git -C "$DOTDIR" push "${to[@]}" 2>&1 9>&-)"
 rc=$?
 [ "$rc" = 0 ] && finish ok "$MSG"
 
@@ -110,8 +171,17 @@ case "$err" in
         finish fail "GitHub refused it: it thinks there is a secret inside. $kept" ;;
     *"Could not resolve host"*|*"Failed to connect"*|*"Connection timed out"*|*"Connection refused"*)
         finish fail "No connection to GitHub. $kept" ;;
-    *"Authentication failed"*|*"could not read Username"*|*"could not read Password"*|*"error: 403"*)
-        finish fail "GitHub did not accept the saved login. $kept" ;;
+    *GH007*)
+        finish fail "GitHub refused it: it would show the email address you keep private there. $kept" ;;
+    *"Authentication failed"*|*"could not read Username"*|*"could not read Password"*)
+        [ "$REPORT" = bar ] || finish fail "GitHub did not accept the login. $kept"
+        open_setup --login
+        finish fail "GitHub wants you to sign in again. A window for that has opened. $kept" ;;
+    # Signed in, but not as someone who may write there: a repo of your own is needed.
+    *"error: 403"*|*"Repository not found"*)
+        [ "$REPORT" = bar ] || finish fail "This GitHub account may not write to that repo. $kept"
+        open_setup
+        finish fail "This GitHub account may not write to that repo. A window to pick another has opened. $kept" ;;
     *"file size limit"*)
         finish fail "A file is over GitHub's 100 MB limit." ;;
     *"[rejected]"*|*"fetch first"*|*non-fast-forward*)
