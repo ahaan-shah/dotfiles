@@ -138,11 +138,11 @@ def stamp(ms):
 
 @tool("todo", "Ahaan's todo list on the bar. action: list | add (with text; optionally due = today | "
       "tomorrow | a weekday | YYYY-MM-DD, at = a time that day, urgent / important — a timed task still "
-      "ahead gets a reminder too) | edit | remove | show (open it on screen). edit and remove find the task by text = its words or a unique part. edit changes any of: "
+      "ahead gets a reminder too) | edit | done | not_done (tick it off, or back on) | remove | show (open it on screen). All but add find the task by text = its words or a unique part. edit changes any of: "
       "new_text; urgent / important (true/false); due = today | tomorrow | a weekday | YYYY-MM-DD | none; "
       "at = a time on that day ('18:30', '6pm'; with no due, the task's current day or today) — a timed "
       "task still ahead gets its reminder moved with it. remove: he confirms on a card.",
-      {"action": {"type": "string", "enum": ["list", "add", "edit", "remove", "show"]}, "text": S,
+      {"action": {"type": "string", "enum": ["list", "add", "edit", "done", "not_done", "remove", "show"]}, "text": S,
        "new_text": S, "urgent": {"type": "boolean"}, "important": {"type": "boolean"}, "due": S, "at": S},
       ["action"])
 def todo(a):
@@ -153,11 +153,24 @@ def todo(a):
         qs("todo", "open")
         return "Todo list open."
     text = (a.get("text") or "").strip()
-    if act_ in ("remove", "edit"):
+    if act_ in ("remove", "edit", "done", "not_done"):
         try:
             items = json.loads(qs("todo", "items"))
         except ValueError:
             raise Refused("could not read the todo list (is the shell running?)")
+        if act_ in ("done", "not_done"):
+            # Until 2026-12-24 she could not tick a task off at all. Only the
+            # ones it would change are looked at first: last week's "gym",
+            # already done, is not what "gym is done" means.
+            on = act_ == "done"
+            rows = lambda xs: [(x["id"], x["text"], x["text"]) for x in xs]
+            left = [x for x in items if x["done"] != on]
+            if not any(text.casefold() in x["text"].casefold() or x["id"] == text for x in left):
+                tid, ttext, _ = pick(text, rows(items), "task", "tick")
+                return f"It was {'already done' if on else 'not done yet'}: {ttext}"
+            tid, ttext, _ = pick(text, rows(left), "task", "tick")
+            out = qs("todo", "check", tid, "true" if on else "false")
+            return (f"Done: {ttext}" if on else f"Back on the list: {ttext}") if out == "ok" else out
         tid, ttext, _ = pick(text, [(x["id"], x["text"], x["text"] + (" [done]" if x["done"] else ""))
                                     for x in items], "task", act_)
         old = next(x for x in items if x["id"] == tid)
@@ -251,10 +264,33 @@ def todo(a):
     return f"Added: {text}"
 
 
-@tool("reminder", "Reminders on the bar. action: list | add (text + in_minutes, or text + at 'HH:MM' "
-      "24h or '6pm') | edit | remove | show. edit and remove find the reminder by text = its words, a "
-      "unique part, or its id from list. edit changes new_text and/or the time: in_minutes from now, or at "
-      "(+ optional date = today | tomorrow | a weekday | YYYY-MM-DD; without one, the next such time). "
+def moment(a):
+    """in_minutes, or at with an optional date -> epoch ms, 0 when none is
+    given. add and edit both use it: add used to drop the date without a word,
+    so "Sunday at 11" was an add and then an edit (her log, 2026-12-15)."""
+    if a.get("in_minutes"):
+        if a["in_minutes"] <= 0:
+            raise Refused("in_minutes must be more than 0")
+        return int((time.time() + a["in_minutes"] * 60) * 1000)
+    if not a.get("at"):
+        if a.get("date"):
+            raise Refused("a date needs a time too (at)")
+        return 0
+    mins = clock(a["at"])
+    on = lambda t, more=0: time.mktime((t.tm_year, t.tm_mon, t.tm_mday + more, mins // 60, mins % 60, 0, 0, 0, -1))
+    if a.get("date"):
+        s = on(time.localtime(day(a["date"])))
+        if s <= time.time():
+            raise Refused("that time has passed")
+    else:
+        s = on(time.localtime())
+        s = s if s > time.time() else on(time.localtime(), 1)
+    return int(s * 1000)
+
+
+@tool("reminder", "Reminders on the bar. action: list | add (text + a time) | edit | remove | show. The time: in_minutes from now, or at "
+      "('18:30', '6pm') with an optional date = today | tomorrow | a weekday | YYYY-MM-DD (without one, the next such time). edit and "
+      "remove find the reminder by text = its words, a unique part, or its id from list; edit changes new_text and/or the time. "
       "remove: he confirms on a card.",
       {"action": {"type": "string", "enum": ["list", "add", "edit", "remove", "show"]}, "text": S,
        "new_text": S, "in_minutes": I, "at": S, "date": S},
@@ -291,24 +327,7 @@ def reminder(a):
             raise Refused(f"that reminder belongs to the task {owner['text']!r}: edit the task (todo edit, "
                           "due/at) and its reminder moves with it")
         new_text = (a.get("new_text") or "").strip()
-        at_ms = 0
-        if a.get("in_minutes"):
-            if a["in_minutes"] <= 0:
-                raise Refused("in_minutes must be more than 0")
-            at_ms = int((time.time() + a["in_minutes"] * 60) * 1000)
-        elif a.get("at") or a.get("date"):
-            mins = clock(a["at"]) if a.get("at") else None
-            if a.get("date"):
-                if mins is None:
-                    raise Refused("a date needs a time too (at)")
-                b = time.localtime(day(a["date"]))
-                at_ms = int(time.mktime((b.tm_year, b.tm_mon, b.tm_mday, mins // 60, mins % 60, 0, 0, 0, -1)) * 1000)
-            else:
-                t = time.localtime()
-                at_s = time.mktime((t.tm_year, t.tm_mon, t.tm_mday, mins // 60, mins % 60, 0, 0, 0, -1))
-                if at_s <= time.time():
-                    at_s = time.mktime((t.tm_year, t.tm_mon, t.tm_mday + 1, mins // 60, mins % 60, 0, 0, 0, -1))
-                at_ms = int(at_s * 1000)
+        at_ms = moment(a)
         if not new_text and not at_ms:
             raise Refused("edit it how? (new_text, in_minutes, at/date)")
         said_ = ([f"text → {new_text}"] if new_text else []) + ([f"at {stamp(at_ms)}"] if at_ms else [])
@@ -316,12 +335,18 @@ def reminder(a):
             raise Refused("the user said no")
         out = qs("reminder", "edit", rid, new_text, str(at_ms or ""))
         return f"Edited reminder {rtext!r}: " + "; ".join(said_) if out == "edited" else out
-    if not (a.get("text") or "").strip():
+    text = (a.get("text") or "").strip()
+    if not text:
         raise Refused("remind about what?")
-    if not gate("reminder", a, "Set this reminder?", f"{a.get('text')}  ({a.get('at') or str(a.get('in_minutes')) + ' min'})"):
+    at_ms = moment(a)
+    if not at_ms:
+        raise Refused("remind when? in_minutes, or at with an optional date")
+    if not gate("reminder", a, "Set this reminder?", f"{text}  ({stamp(at_ms)})"):
         raise Refused("the user said no")
-    r = act.reminder({"text": a["text"], "minutes": a.get("in_minutes"), "at": a.get("at")}, False)
-    return r["msg"]
+    out = qs("reminder", "add", "--", f"{at_ms / 60000 - time.time() / 60:.4f}", text)
+    if out != "ok":
+        raise Refused(out or "the shell did not take it")
+    return f"I'll remind you {stamp(at_ms)}: {text}"
 
 
 @tool("notes", "Ahaan's quick notes pad on the bar (SUPER+SHIFT+W): one page of plain text he jots "
@@ -370,8 +395,8 @@ def notes(a):
 @tool("agenda", "One day at a glance: the time, that day's tasks (due that day, or written that day "
       "when undated; today's also lists unfinished tasks carried from earlier days) and the reminders "
       "that fire that day. date = today (default) | tomorrow | a weekday "
-      "| YYYY-MM-DD. show=true also opens the calendar on screen, on that day's view.",
-      {"date": S, "show": {"type": "boolean"}})
+      "| YYYY-MM-DD; days = how many from there (a week: 7). show=true also opens the calendar on screen, on that day's view.",
+      {"date": S, "days": I, "show": {"type": "boolean"}})
 def agenda(a):
     # One day, by the calendar day view's rule (CalendarState.taskDay), so
     # EVE and the calendar never disagree about what is on a day. Ahaan,
@@ -390,16 +415,23 @@ def agenda(a):
     #                            today: a past day reads as it was.
     #   a reminder               the day it fires; a task's own reminder is
     #                            left out, the task already says the time
-    start = day(a.get("date") or "today")
-    s = time.localtime(start)
-    end = time.mktime((s.tm_year, s.tm_mon, s.tm_mday + 1, 0, 0, 0, 0, 0, -1))
-    on = lambda ms: start <= ms / 1000 < end
+    first, n = day(a.get("date") or "today"), max(1, min(int(a.get("days") or 1), 31))
     if a.get("show"):
-        qs("calendar", "date", time.strftime("%Y-%m-%d", s))
+        qs("calendar", "date", time.strftime("%Y-%m-%d", time.localtime(first)))
     try:
         items = json.loads(qs("todo", "items"))
     except ValueError:
         raise Refused("could not read the todo list (is the shell running?)")
+    reminders, f = qs("reminder", "list").splitlines(), time.localtime(first)
+    out = [_day(time.mktime((f.tm_year, f.tm_mon, f.tm_mday + i, 0, 0, 0, 0, 0, -1)), items, reminders, n > 1) for i in range(n)]
+    return f"Now: {time.strftime('%A %d %B %Y, %H:%M')}\n" + ("\n\n".join(x for x in out if x) or f"Nothing on these {n} days.")
+
+
+def _day(start, items, reminders, brief):
+    """One day of it. brief: "" for a day with nothing on it."""
+    s = time.localtime(start)
+    end = time.mktime((s.tm_year, s.tm_mon, s.tm_mday + 1, 0, 0, 0, 0, 0, -1))
+    on = lambda ms: start <= ms / 1000 < end
     today = day("today")
     tasks, carried, owned = [], [], {x["rid"] for x in items if x.get("rid")}
     for x in items:
@@ -418,26 +450,26 @@ def agenda(a):
                             + time.strftime("%a %d %b", time.localtime(when / 1000)) + ")" + mark))
     tasks = [t for _, t in sorted(carried)] + tasks
     rems = []
-    for line in qs("reminder", "list").splitlines():
+    for line in reminders:
         m = re.match(r"(\d{4}-\d{2}-\d{2} \d{2}:\d{2}):\d{2}\s+\[(\w+)\]\s+(.*?)\s+\((\S+)\)$", line)
         if not m or m[4] in owned:
             continue
         ms = time.mktime(time.strptime(m[1], "%Y-%m-%d %H:%M")) * 1000
         if on(ms):
             rems.append(f"{m[1][11:]}  {m[3]}" + ("  [fired]" if m[2] == "fired" else ""))
-    return (f"Now: {time.strftime('%A %d %B %Y, %H:%M')}\n"
-            f"Agenda for: {time.strftime('%A %d %B %Y', s)}\n\n"
+    if brief and not tasks and not rems:
+        return ""
+    return (f"Agenda for: {time.strftime('%A %d %B %Y', s)}\n\n"
             f"Todo:\n" + ("\n".join(tasks) or "(nothing on this day)")
             + "\n\nReminders:\n" + ("\n".join(rems) or "(none on this day)"))
 
 
-@tool("calendar", "Open the calendar on screen. date = YYYY-MM-DD opens that day's view (its tasks and "
+@tool("calendar", "Open the calendar on screen. date (today, tomorrow, a weekday, YYYY-MM-DD) opens that day's view (its tasks and "
       "reminders); without a date it opens this month.", {"date": S})
 def calendar(a):
     d = (a.get("date") or "").strip()
-    if d and not re.fullmatch(r"\d{4}-\d{2}-\d{2}", d):
-        raise Refused("date must be YYYY-MM-DD")
     if d:
+        d = time.strftime("%Y-%m-%d", time.localtime(day(d)))
         qs("calendar", "date", d)
     else:
         qs("calendar", "open")
@@ -499,7 +531,8 @@ def gita_place():
       "does not open the panel or move the place) | search (query: words, \"a phrase\", -excluded; the "
       "first 5 hits with translations) | where (the current reading place) | open (the panel; with ref, at that "
       "verse) | close | next | previous | random (these move the place and open the panel).",
-      {"action": S, "ref": S, "query": S, "purport": {"type": "boolean"}}, ["action"], raw=True)
+      {"action": {"type": "string", "enum": ["read", "search", "where", "open", "close", "next", "previous", "random"]},
+       "ref": S, "query": S, "purport": {"type": "boolean"}}, ["action"], raw=True)
 def gita(a):
     act_ = (a.get("action") or "").strip()
     gita_file("gita.json")          # no book: say so before anything opens
@@ -581,9 +614,19 @@ def play_spotify(a):
                 break
         else:
             return "Spotsie didn't start."
+    playing = lambda: act.sh(["playerctl", "-p", "spotsie", "metadata", "xesam:url"]).strip()
+    was = playing()
     act.sh(["spotsie", "play-uri", uri], timeout=15)
-    time.sleep(1.5)
+    # Until it has changed over. A fixed 1.5 s reported the song from before,
+    # paused, as the one playing (her log, 26 Oct and 2 Nov).
+    end = time.monotonic() + 6
+    while time.monotonic() < end and not (playing() == uri if m[1] in ("track", "episode") else playing() not in ("", was)):
+        time.sleep(0.2)
+    else:
+        time.sleep(0.3)
     now = act.sh(["spotsie", "now-playing"], timeout=5).strip()
+    if m[1] in ("track", "episode") and playing() != uri:
+        return f"Sent to Spotsie, which has not started it yet (it shows {now or 'nothing'})."
     return f"Playing {now}" if now else f"Sent {uri} to Spotsie."
 
 
@@ -671,27 +714,84 @@ def bluetooth(a):
 # saying the opposite, so they use gate() (free, asks only after a web page
 # this turn), like volume and bluetooth.
 
-@tool("window", "Arrange windows. action: focus | move (to workspace) | fullscreen | float (toggle "
-      "floating/tiled) | workspace (switch to workspace N; no app). app = the app's name, or 'active' "
-      "for the focused window (the default).",
-      {"action": {"type": "string", "enum": ["focus", "move", "fullscreen", "float", "workspace"]},
-       "app": S, "workspace": I}, ["action"])
+def _place(c):
+    n = (c.get("workspace") or {}).get("name", "?")
+    return "the scratchpad" if n.startswith("special") else f"workspace {n}"
+
+
+def _empty_workspace():
+    """The first with nothing on it. One that is a space (workspace N is space
+    N, SpacesState.qml) only when there is no other: a window sent there would
+    turn up in "Work"."""
+    used = {c["workspace"].get("id") for c in act.clients()} | {(act.hj("activeworkspace") or {}).get("id")}
+    try:
+        spaces_ = {int(n) for n in re.findall(r'"slot":\s*(\d+)', (HOME / ".local/state/hyprahaan/spaces.json").read_text())}
+    except OSError:
+        spaces_ = set()
+    free = [n for n in range(1, 11) if n not in used]
+    return next((n for n in free if n not in spaces_), free[0] if free else None)
+
+
+@tool("window", "Arrange windows. action: list (every window and its workspace) | focus (go to it) | move (send it to `workspace`, "
+      "without going along; with none given, an empty one) | fullscreen | float (toggle floating/tiled) | workspace (go to `workspace`; "
+      "no app). app = the app's name, or 'active' for the focused window (the default). workspace = 1-10, 'empty' or 'scratchpad'.",
+      {"action": {"type": "string", "enum": ["list", "focus", "move", "fullscreen", "float", "workspace"]},
+       "app": S, "workspace": S}, ["action"])
 def window(a):
     # act.window and act.workspace were written for the old planner and never
     # exposed after the move to Claude.
-    if a["action"] == "workspace":
-        n = a.get("workspace")
-        if not isinstance(n, int) or not 1 <= n <= 10:
-            raise Refused("which workspace? 1-10")
-        return act.workspace({"n": n}, False)["msg"]
-    if a["action"] == "move" and not a.get("workspace"):
-        raise Refused("move it to which workspace?")
+    #
+    # list, "empty" and the answer's from-and-to since 2026-12-24: "move it to
+    # another workspace" was help, two hyprctl lookups and a raw dispatch, and
+    # that asked him for a yes. What it takes to do the job is in here now.
+    act_, to = a["action"], (a.get("workspace") or "").strip().lower()
+    if act_ == "list":
+        here, rows = (act.hj("activeworkspace") or {}).get("name"), {}
+        for c in sorted(act.clients(), key=lambda c: (c["workspace"].get("id", 0) < 0, c["workspace"].get("id", 0), c.get("focusHistoryID", 99))):
+            where = _place(c) + (" (on screen)" if c["workspace"].get("name") == here else "")
+            rows.setdefault(where, []).append(f"  {act.label(c)}: {(c.get('title') or '')[:80]}"
+                                              + ("  [focused]" if c.get("focusHistoryID") == 0 else ""))
+        return "\n".join(w + "\n" + "\n".join(r) for w, r in rows.items()) or "No windows are open."
+    ws = None
+    if act_ in ("move", "workspace"):
+        if to in ("scratchpad", "scratch", "special", "special:magic", "magic"):
+            ws = "special:magic"
+        elif to in ("", "empty", "new", "another", "free") and (to or act_ == "move"):
+            ws = _empty_workspace()
+            if ws is None:
+                raise Refused("all ten workspaces are in use; which one?")
+        elif to.isdigit() and 1 <= int(to) <= 10:
+            ws = int(to)
+        else:
+            raise Refused("which workspace? 1-10, empty or scratchpad")
+    if act_ == "workspace":
+        if ws == "special:magic":
+            if not act._shown_specials():
+                act.dispatch('hl.dsp.workspace.toggle_special("magic")')
+            return "The scratchpad is open."
+        return act.workspace({"n": ws}, False)["msg"]
     app = (a.get("app") or "active").strip()
     act._SAID[0] = said()
-    r = act.window({"app": app, "action": a["action"], "workspace": a.get("workspace")}, False)
+    # The one it will be, looked up the way act.window does.
+    found = act.find_windows(act.refine_match(app, said()))
+    r = act.window({"app": app, "action": act_, "workspace": ws}, False)
     if r["kind"] != "done":
-        raise Refused(r["msg"])
-    return r["msg"]
+        raise Refused(r["msg"] + ". Open: " + ", ".join(sorted({act.label(c) for c in act.clients()})))
+    if act_ != "move" or not found:
+        return r["msg"]
+    was, end = found[0], time.monotonic() + 1
+    while True:
+        now = next((c for c in act.clients() if c["address"] == was["address"]), was)
+        there = now["workspace"].get("name") == str(ws)
+        if there or time.monotonic() > end:
+            break
+        time.sleep(0.05)
+    who = f"{act.label(was)} ({(was.get('title') or '')[:50]})"
+    if not there:
+        return f"{who} is still on {_place(now)}: Hyprland did not move it."
+    more = [c for c in found[1:] if c.get("class") == was.get("class")]
+    return f"Moved {who} from {_place(was)} to {_place(now)}." + (
+        f" {len(more)} more {act.label(was)} window(s) stayed: " + "; ".join(f"{(c.get('title') or '')[:40]} on {_place(c)}" for c in more[:5]) if more else "")
 
 
 @tool("clipboard", "Put text on Ahaan's clipboard so he can paste it (a command, an address, a reply "
@@ -860,6 +960,52 @@ def power(a):
     return status()
 
 
+@tool("status", "The machine at a glance: battery (health and charge limit too), power profile, CPU, heat, memory, disk, network, "
+      "uptime, and what is using the most.", {})
+def status(a):
+    # "How is my laptop doing" was seven commands on 29 Nov, and the battery
+    # four on 23 Dec, two of them cards. Files under /sys and one run of top;
+    # the NVIDIA chip is only asked whether it is asleep, because nvidia-smi
+    # wakes it (system map, Hybrid graphics).
+    def rd(p, d=""):
+        try:
+            return Path(p).read_text().strip()
+        except OSError:
+            return d
+    num = lambda p: int(rd(p) or 0) if (rd(p) or "0").lstrip("-").isdigit() else 0
+    out = [f"{rd('/sys/class/dmi/id/product_name', 'This computer')}, Linux {os.uname().release}, up {act.sh(['uptime', '-p']).strip()[3:] or '?'}"]
+    for bat in sorted(Path("/sys/class/power_supply").glob("BAT*")):
+        k = "charge" if (bat / "charge_full").exists() else "energy"
+        now, full, new, rate = (num(bat / f) for f in (f"{k}_now", f"{k}_full", f"{k}_full_design", "current_now" if k == "charge" else "power_now"))
+        st, left = rd(bat / "status"), ""
+        if rate and st in ("Discharging", "Charging"):
+            h = (now if st == "Discharging" else max(0, full - now)) / rate
+            left = f", about {int(h)} h {int(h % 1 * 60)} min {'left' if st == 'Discharging' else 'to full'}"
+        out.append(f"Battery: {rd(bat / 'capacity')}%, {st.lower()}{left}; charge limit {rd(bat / 'charge_control_end_threshold', 'not set')}%"
+                   + (f"; holds {full * 100 // new}% of what it did when new" if new else "") + f"; {rd(bat / 'cycle_count', '?')} cycles")
+    out.append("Power profile: " + act.sh([str(SCRIPTS / "power-profile.sh"), "get"]).strip())
+    # The second of two looks: top's first, like ps, is an average since each
+    # program started.
+    top = act.sh(["top", "-b", "-n", "2", "-d", "0.6", "-o", "%CPU", "-w", "200"], timeout=8).split("\ntop - ")[-1].splitlines()
+    idle = next((re.search(r"([\d.]+) id", l) for l in top if l.startswith("%Cpu")), None)
+    heat = [f"{rd(h / 'name')} {num(h / 'temp1_input') // 1000} °C" for h in sorted(Path("/sys/class/hwmon").glob("hwmon*"))
+            if rd(h / "name") in ("coretemp", "k10temp", "nvme") and num(h / "temp1_input")]
+    out.append(f"CPU: {100 - float(idle[1]):.0f}% busy" if idle else "CPU: ?")
+    out[-1] += f", load {' '.join(rd('/proc/loadavg').split()[:3])}; " + ", ".join(heat)
+    at = next((i for i, l in enumerate(top) if l.split()[:1] == ["PID"]), len(top))
+    rows = [l.split(None, 11) for l in top[at + 1:]]
+    out.append("Using the most CPU (100% is one core): " + ", ".join(f"{r[11].strip()} {r[8]}%" for r in rows[:5] if len(r) == 12))
+    mem = {k: int(v) // 1024 for k, v in re.findall(r"(\w+):\s+(\d+)", rd("/proc/meminfo"))}
+    big = [l.split(None, 1) for l in act.sh(["ps", "-eo", "rss=,comm=", "--sort=-rss"]).splitlines()[:4]]
+    out.append(f"Memory: {(mem.get('MemTotal', 0) - mem.get('MemAvailable', 0)) / 1024:.1f} of {mem.get('MemTotal', 0) / 1024:.1f} GB used; most: "
+               + ", ".join(f"{n.strip()} {int(r) // 1024} MB" for r, n in big))
+    d = shutil.disk_usage(HOME)
+    out.append(f"Disk: {d.free / 1e9:.0f} GB free of {d.total / 1e9:.0f}")
+    out += [f"NVIDIA chip: {'asleep' if rd(g) == 'suspended' else 'awake'}" for g in Path("/sys/bus/pci/drivers/nvidia").glob("0*/power/runtime_status")]
+    out.append(wifi({"action": "status"}))
+    return "\n".join(out)
+
+
 @tool("notifications", "Ahaan's notification center on the bar. action: list (what came in) | clear | "
       "dnd (value on|off: do not disturb) | show. It is private: reading it turns the web off for this conversation.",
       {"action": {"type": "string", "enum": ["list", "clear", "dnd", "show"]}, "value": S}, ["action"])
@@ -981,20 +1127,12 @@ def close_app(a):
     return f"Closed {names}"
 
 
-@tool("focus_app", "Switch to an open app's window.", {"app": S}, ["app"])
-def focus_app(a):
-    found = act.find_windows(a["app"])
-    if not found:
-        return f"No open window matches “{a['app']}”."
-    act.raise_window(found[0])
-    return f"Switched to {act.label(found[0])}"
-
-
 # captures
 
 @tool("screenshot", "Take a screenshot. target: region (Ahaan drags a box) | full | window (with `window` = "
-      "app name, or the focused one). dest: file | clipboard | both (default both). For HIM to keep; to see the screen "
-      "yourself use look.",
+      "app name, or the focused one). A window is captured wherever it is, on another workspace or under others: never focus, "
+      "move or fullscreen one for it. dest: file | clipboard | both (default both). For HIM to keep; to see the screen yourself "
+      "use look.",
       {"target": {"type": "string", "enum": ["region", "full", "window"]}, "window": S,
        "dest": {"type": "string", "enum": ["file", "clipboard", "both"]}, "delay": I}, ["target"])
 def screenshot(a):
@@ -1016,7 +1154,17 @@ def screenshot(a):
       ["action"])
 def record(a):
     if a["action"] == "stop":
-        return act.record_stop({}, False)["msg"]
+        # Where it went is part of the answer: "stop, and open it" needed a search.
+        rec = lambda: "recording" in act.sh([str(SCRIPTS / "screenrecord.sh"), "status"])
+        if not rec():
+            return "Nothing is being recorded."
+        began = time.time()
+        act.record_stop({}, False)
+        d, new = Path(os.environ.get("SCREENRECORD_DIR") or HOME / "Videos/Screencasts"), []
+        while time.time() < began + 10 and (rec() or not new):
+            time.sleep(0.3)
+            new = [p for p in d.glob("*.mp4") if p.stat().st_mtime >= began - 2] if d.is_dir() else []
+        return "Recording stopped." + (f"\nFile: {short(max(new, key=lambda p: p.stat().st_mtime))}" if new else f" It is being saved to {short(d)}.")
     if not gate("record", a, "Start recording?", f"{a.get('target', 'full')}, audio {a.get('audio', 'none')}"):
         raise Refused("the user said no")
     act._SAID[0] = said()
@@ -1285,7 +1433,7 @@ def session(a):
     if act_ != "lock" or mins:
         when = f" in {mins} minutes" if mins else " now"
         if not ask("action", f"{act_.capitalize()}{when}?", "Unsaved work in open apps would be lost."
-                   if act_ in ("logout", "reboot", "shutdown") else "", f"Yes, {act_}", no_first=act_ in ("logout", "reboot", "shutdown")):
+                   if act_ in ("logout", "reboot", "shutdown") else "", f"Yes, {act_}"):
             raise Refused("the user said no")
     elif not gate("session", a, "Lock the screen?", ""):
         raise Refused("the user said no")
@@ -1309,17 +1457,23 @@ def keybinds(a):
 # is held in memory, password managers blacked out and passwords painted over
 # before it goes, and nothing is saved.
 ABOUT_SCREEN = re.compile(r"(?i)\b(?:screen|see|seeing|look(?:ing|s)?|show(?:ing|s|n)|window|visible|displayed|dialog|popup|on my|error)\b")
+# A picture of it, asked for in any words, is the same request (2026-12-24).
+SHOT = re.compile(r"(?i)\b(?:screen ?shots?|snapshot|screengrab)\b")
 # "what's this?", "explain that" with nothing attached can only mean the screen.
 SHORT_THIS = re.compile(r"(?i)\b(?:this|that|here|these)\b")
 
 
-def asked_to_look():
+def asked_to_look(c=None):
+    """c: the window it is about. Naming it ("summarise what's open in brave")
+    is pointing at it."""
     s = b.C.said
-    return bool(ABOUT_SCREEN.search(s) or (SHORT_THIS.search(s) and len(s.split()) <= 10))
+    if c and {act.norm(x) for x in re.findall(r"[A-Za-z0-9]{3,}", s)} & {act.norm(x) for x in (c.get("class", ""), act.label(c), *re.split(r"[-. ]", c.get("class", ""))) if len(x) > 2}:
+        return True
+    return bool(ABOUT_SCREEN.search(s) or SHOT.search(s) or (SHORT_THIS.search(s) and len(s.split()) <= 10))
 
 
-@tool("look", "See the user's screen now: the monitor in use, or one window (window=true for the focused one, or `app`). For any question "
-      "about something on screen.", {"window": B, "app": S}, main=True)
+@tool("look", "See the user's screen now: the monitor in use, or one window (window=true for the focused one, or `app`, wherever it is: "
+      "nothing moves). For any question about something on screen.", {"window": B, "app": S}, main=True)
 def look(a):
     import tools_files
     clients = json.loads(act.sh(["hyprctl", "clients", "-j"]) or "[]")
@@ -1336,19 +1490,20 @@ def look(a):
     who = lambda c: f"{c.get('class', '')} {c.get('initialTitle', '')} {c.get('title', '')}"
     if it and (app or a.get("window")) and pictures.VAULTS.search(who(it)):
         raise Refused("that is a password manager, and EVE does not look at those")
-    if not asked_to_look() or b.C.fetched:
+    if not asked_to_look(it if app else None) or b.C.fetched:
         if not ask("read", "Let EVE look at your screen?", app or "the whole screen", "Yes, let her look"):
             raise Refused("the user said no")
-    if app and it.get("workspace", {}).get("id") != mon.get("activeWorkspace", {}).get("id"):
-        act.raise_window(it)
-        time.sleep(0.5)
-        return look({"window": True})
     if (app or a.get("window")) and it:
-        area = (*it["at"], *it["size"])
-    else:
-        turned = mon.get("transform", 0) % 2
-        w, h = (mon["height"], mon["width"]) if turned else (mon["width"], mon["height"])
-        area = (mon["x"], mon["y"], round(w / mon["scale"]), round(h / mon["scale"]))
+        # The window itself, so nothing beside or over it can be in the
+        # picture. It used to be raised first, which took him there.
+        import winshot
+        try:
+            return tools_files.picture(act.window_png(it), act.label(it), True)
+        except winshot.NoShot as e:
+            raise Refused(f"the screenshot failed: {e}")
+    turned = mon.get("transform", 0) % 2
+    w, h = (mon["height"], mon["width"]) if turned else (mon["width"], mon["height"])
+    area = (mon["x"], mon["y"], round(w / mon["scale"]), round(h / mon["scale"]))
     if it:
         clients = [dict(c, focusHistoryID=0 if c.get("address") == it.get("address") else 9) for c in clients]
     # The clients were listed before the picture, so a window that has just

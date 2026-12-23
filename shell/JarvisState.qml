@@ -436,8 +436,8 @@ Singleton {
         _job = job
         query = job.text
         queryFiles = (job.files || []).map(f => f.split("/").pop())
+        _status()                   // first, or the card opens on the last turn's word
         phase = "working"
-        _status()
         _send(job)
     }
 
@@ -654,8 +654,9 @@ Singleton {
     property string status: "Thinking…"
     property string stepTool: ""
     // What she is doing, when there is a step to name; otherwise one of these,
-    // changing every 1.1 s — "like you do", Ahaan said, meaning Claude Code's
-    // own spinner words.
+    // "like you do", Ahaan said, meaning Claude Code's own spinner words. They
+    // changed every 1.1 s until 2026-12-24: "this text also changes too
+    // quickly. Let it be natural and slower". See _status() for the pace.
     readonly property var verbs: ["Thinking", "Mulling", "Pondering", "Skedaddling", "Noodling", "Cogitating",
                                   "Rummaging", "Tinkering", "Percolating", "Scheming", "Brewing", "Moseying",
                                   "Puzzling", "Wrangling", "Conjuring", "Fiddling", "Dazzling", "Marinating"]
@@ -664,7 +665,7 @@ Singleton {
         "web_fetch": "Reading a page", "web": "Searching the web",
         // jarvis/broker.py's tools, then `desktop`'s actions by their own names.
         "read": "Reading", "find": "Looking through your files", "study": "Reading all of it", "write": "Writing",
-        "edit": "Editing", "bash": "Running a command", "look": "Looking at your screen", "desktop": "On it",
+        "edit": "Editing", "bash": "Running a command", "look": "Looking at your screen", "status": "Checking your laptop",
         "todo": "Checking your tasks", "reminder": "Checking your reminders", "agenda": "Checking your day",
         "calendar": "Opening your calendar", "notes": "Opening your notes", "gita": "Opening the Gita", "docs": "Reading the manual",
         "open_url": "Opening a page", "open_app": "Opening an app", "open_file": "Opening a file", "files": "Moving files",
@@ -672,15 +673,36 @@ Singleton {
         "wallpaper": "Changing the wallpaper", "screenshot": "Taking a screenshot", "record": "Recording" })
     // chat.py's own words for a step ("Read 3 of 12 parts") win over these.
     property string stepLabel: ""
+    // The pace: a word stays 4 to 6 s, never the same twice running and never
+    // on a beat; a real step 8 s, or until the next one, because nothing says
+    // when a step has ended and 1.1 s took "Searching the web" away while it
+    // was still searching. Nothing is up for less than 1.6 s: of steps that
+    // come faster than that, only the last is shown.
+    property double _saidAt: 0
     function _status() {
-        if (stepLabel) { status = stepLabel + "…"; return }
-        if (stepTool && steps[stepTool]) { status = steps[stepTool] + "…"; return }
-        let v = status
-        while (v === status) v = verbs[Math.floor(Math.random() * verbs.length)] + "…"
+        const step = stepLabel || steps[stepTool] || ""
+        let v = step + "…"
+        while (!step && (v === "…" || v === status)) v = verbs[Math.floor(Math.random() * verbs.length)] + "…"
+        if (v !== status) _saidAt = Date.now()
         status = v
+        // A new interval also starts the wait again.
+        _nextWord.interval = step ? 8000 + Math.random() * 500 : 4000 + Math.random() * 2000
     }
+    function _step(tool, label) {
+        // `desktop` is followed at once by which action it is (broker.py), and
+        // an action with no words of its own leaves what is there.
+        if (tool === "desktop" && !label) return
+        stepTool = tool
+        stepLabel = label
+        if (!label && !steps[tool]) return
+        const early = 1600 - (Date.now() - _saidAt)
+        if (early <= 0) _status()
+        else if (!_soon.running) { _soon.interval = early; _soon.start() }
+    }
+    Timer { id: _soon; onTriggered: if (root.phase === "working") root._status() }
     Timer {
-        interval: 1100; repeat: true
+        id: _nextWord
+        interval: 4000; repeat: true
         running: root.phase === "working" && root.live === ""
         // A labelled step stays until the next one: it is a count going up.
         onTriggered: { root.stepTool = ""; root._status() }
@@ -694,9 +716,11 @@ Singleton {
     // Which button the keyboard is on: Left/Right move it, Enter answers it
     // (Ahaan, 2026-10-21, replacing Ctrl+Left/Right). It starts on Yes for
     // every command — his call the same day, over a first cut that started
-    // on No. The cost is known: this surface takes the keyboard the moment
-    // the card appears, so an Enter meant for something else runs the
-    // command. sudo and friends are still refused before they get here.
+    // on No. From 2026-12-22 the riskier ones started on No again; since
+    // 2026-12-24 none do ("put the default for requests on the yes instead of
+    // the no. Easier for me"). The cost is known: this surface takes the
+    // keyboard the moment the card appears, so an Enter meant for something
+    // else would be the yes. enter() is what stands against that.
     property bool approveYes: true
     // A third answer on a read outside ~/EVE: "Yes, all of <folder>/", the
     // rest of that folder free for the conversation (broker.may_read). The
@@ -705,7 +729,16 @@ Singleton {
     property int approvePick: 1
     onApprovePickChanged: approveYes = approvePick > 0
     onApproveYesChanged: if (approveYes !== (approvePick > 0)) approvePick = approveYes ? 1 : 0
-    function _startPick(a) { approvePick = a && a.pick === "no" ? 0 : 1 }
+    property double askedAt: 0          // when the card on screen came up
+    function _startPick() { approvePick = 1; askedAt = Date.now() }
+    // Enter on a card. Not in its first 0.6 s, and not a held key: nobody has
+    // read it by then, so that Enter was the end of a sentence being typed, or
+    // the answer to the card before it. A click has no such wait.
+    function enter(repeat) {
+        if (repeat || Date.now() - askedAt < 600) return
+        if (approveYes) allow()
+        else deny()
+    }
     function allowFolder() {
         if (approvals.length && approvals[0].always) _answer(true, "folder")
     }
@@ -738,7 +771,7 @@ Singleton {
         // out, and resetting here lit Yes on it for that moment after a No
         // (Ahaan, 2026-10-26: "for a flash of a second i saw the highlight go
         // onto the yes again"). A fresh ask resets it in _event instead.
-        if (approvals.length) _startPick(approvals[0])
+        if (approvals.length) _startPick()
         // Detached and fire-and-forget: the answer is one small file.
         Quickshell.execDetached(["python3", root.chat, "answer", a.dir, a.id, word || (yes ? "yes" : "no")])
         _raiseNext()
@@ -850,15 +883,15 @@ Singleton {
     // ── internals ───────────────────────────────────────────────────────
     function _clear() {
         query = ""; queryFiles = []; current = null; selected = 0; live = ""; hidden = false; _parked = false; resting = false
-        awaitingPassword = false; stepTool = ""; stepLabel = ""; liveSealed = false
+        awaitingPassword = false; stepTool = ""; stepLabel = ""; liveSealed = false; _soon.stop()
     }
 
     function _event(line) {
         let e
         try { e = JSON.parse(line) } catch (err) { console.warn("eve: bad line:", line); return }
-        if (e.ev === "step") { root.stepTool = e.tool || ""; root.stepLabel = e.label || ""; root._status() }
+        if (e.ev === "step") root._step(e.tool || "", e.label || "")
         else if (e.ev === "delta") { root.stepLabel = ""; root.live = e.text || ""; root.liveSealed = !!e.sealed }
-        else if (e.ev === "approve") { if (!root.approvals.length) root._startPick(e); root.approvals = root.approvals.concat([e]); root.hidden = false; root._raiseNext() }
+        else if (e.ev === "approve") { if (!root.approvals.length) root._startPick(); root.approvals = root.approvals.concat([e]); root.hidden = false; root._raiseNext() }
         else if (e.ev === "result") {
             if (e.kind === "reply") { e.query = root.query; e.attached = root.queryFiles; if (root._runSid === root.sessionId) root.sessionTitle = e.title || root.sessionTitle }
             if (e.kind === "limit") {

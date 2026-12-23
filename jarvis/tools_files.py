@@ -113,7 +113,7 @@ def admit(path, attached=False):
             raise Refused(str(e))
     if why and not known:
         if not attached and not named(p, private=True) and \
-                not ask("read", f"This looks private: {why}. Let EVE read it?", short(p), "Yes, read it", no_first=True, **peek(p)):
+                not ask("read", f"This looks private: {why}. Let EVE read it?", short(p), "Yes, read it", **peek(p)):
             raise Refused("the user said no")
         b.C.allow(p)
         b.C.seal(short(p))
@@ -163,15 +163,20 @@ def head_line(p, d, n, where):
 
 # ── reading ─────────────────────────────────────────────────────────────
 @tool("find", "Find files, or text in them. `name`: words from a file's name, searched under home (`folder` narrows, by name or path; "
-      "`kind`; `latest` = newest first). `text`: a phrase inside files, any case; `folder` is where (default ~/EVE) and can be one "
+      "`kind`; `latest` = newest first; the best 10, or `all`). `text`: a phrase inside files, any case; `folder` is where (default ~/EVE) and can be one "
       "file of any size.",
-      {"name": S, "text": S, "folder": S, "kind": {"type": "string", "enum": ["pdf", "image", "video", "audio", "doc"]}, "latest": B},
+      {"name": S, "text": S, "folder": S, "kind": {"type": "string", "enum": ["pdf", "image", "video", "audio", "doc"]}, "latest": B, "all": B},
       main=True)
 def find_(a):
     if not (a.get("text") or "").strip():
+        # Cut at 10 without saying so until 2026-12-24: "move the PDFs in
+        # Downloads" would have moved ten of them.
+        most = 400 if a.get("all") else 10
         found, root, err, fuzzy = act.find_files(a.get("name") or None, a.get("folder") or None, a.get("kind") or None,
-                                                 bool(a.get("latest")), limit=10)
-        return err or (("(no exact match)\n" if fuzzy and found else "") + "\n".join(short(p) for p in found)) or "No files matched."
+                                                 bool(a.get("latest")), limit=most + 1)
+        return err or (("(no exact match)\n" if fuzzy and found else "") + "\n".join(short(p) for p in found[:most])
+                       + ((f"\n[more than {most}" + ("; narrow it]" if a.get("all") else "; all=true lists them]")) if len(found) > most else "")) \
+            or "No files matched. It may be under another name: text= looks inside files."
     q = " ".join(a["text"].split())
     if len(q) < 2:
         raise Refused("search for at least 2 characters")
@@ -281,7 +286,7 @@ def search(q, root):
     why = "" if policy.in_eve(rr) else policy.private_name(rr / "x")
     light = named(rr / "x") or rr.name.lower() in b.C.out.typed.lower()
     if why:
-        if not light and not ask("read", f"This looks private: {why}. Let EVE search in it?", f"“{q}” in {short(rr)}", "Yes, search it", no_first=True):
+        if not light and not ask("read", f"This looks private: {why}. Let EVE search in it?", f"“{q}” in {short(rr)}", "Yes, search it"):
             raise Refused("the user said no")
         b.C.seal(f"search in {short(rr)}")
     # rg when it is there (seconds over ~/projects), grep otherwise; then the
@@ -309,24 +314,52 @@ def search(q, root):
     return Seen((seen(rr, "\n".join(out), light) if out else f"No matches in {short(rr)}.") + tail)
 
 
-@tool("open_file", "Open a file or folder on screen in its default app. Programs and scripts are shown in the file manager, never "
-      "run.", {"path": S}, ["path"])
+def on_disk(path):
+    """What he wants on HIS screen -> Path. Nothing of it goes to the model, so
+    his own hidden files and settings open too (until 2026-12-24 "open my
+    hyprland config" was refused); only keys and vaults do not. A path that is
+    not there is taken as words of a name."""
+    p = policy.expand(path)
+    if not p.is_absolute():
+        p = next((q for q in (policy.EVE_HOME / p, policy.HOME / p) if q.exists()), p)
+    if policy.SECRET_NAME.search(p.name):
+        raise Refused("that is a key, a vault or something encrypted")
+    if not p.exists():
+        real_path = "/" in str(path)        # a wrong one: only the same name elsewhere will do
+        found, _, err, fuzzy = act.find_files(p.name if real_path else str(path), None, None, False, limit=8)
+        if err or not found or (fuzzy and real_path):
+            raise Refused(err or "no such file")
+        if fuzzy or len(found) > 1:
+            raise Refused("which one? Call this again with its path:\n" + "\n".join(short(x) for x in found))
+        p = found[0]
+    if policy.encrypted(p):
+        raise Refused("that is a key, a vault or something encrypted")
+    return p
+
+
+@tool("open_file", "Open a file or folder on screen, in its default app or in `app` when he names one. path: its path, or words from its "
+      "name. It finds the app and waits for the window, so there is nothing to look up first or check after. Programs are shown in the "
+      "file manager, never run.", {"path": S, "app": S}, ["path"])
 def open_file(a):
-    p = policy.expand(a["path"])
-    if not p.exists() or not act.safe(p):
-        raise Refused("not found, hidden, or outside the home folder")
-    if not gate("open_file", a, "Open this?", short(p), "Yes, open it"):
-        raise Refused("the user said no")
     import chat
-    chat.open_path(str(p), reveal=False)
-    return f"Opened {short(p)}"
+    p, app = on_disk(a["path"]), (a.get("app") or "").strip()
+    how = chat.opener(p)
+    if not how:
+        chat.open_path(str(p), reveal=True)
+        return f"{short(p)} is a program, so it is shown in its folder and not run."
+    if app:
+        w = act.open_with(p, app)
+        if not w:
+            raise Refused(f"there is no app called “{app}”; without `app` it opens in the default one")
+        if not w[2] and not ask("action", f"Open this with {w[1]}?  (it does not say it opens this kind of file)", short(p), "Yes, open it"):
+            raise Refused("the user said no")
+        how = w
+    return f"Opened {short(p)}" + (f" in {how[1]}" if how[1] else "") + ": " + act.open_and_see(how[0], p.stem) + "."
 
 
 @tool("show_in_files", "Show a file in the file manager with it selected.", {"path": S}, ["path"])
 def show_in_files(a):
-    p = policy.expand(a["path"])
-    if not p.exists() or not act.safe(p):
-        raise Refused("not found, hidden, or outside the home folder")
+    p = on_disk(a["path"])
     import chat
     chat.open_path(str(p), reveal=True)
     return f"Showing {short(p)}"
@@ -359,11 +392,10 @@ def save(p, new, note=""):
     shown = "\n".join(x[:300] for x in diff[:80]) + (f"\n… {len(diff) - 80} more lines" if len(diff) > 80 else "")
     verb = "Change" if p.exists() else "Create"
     if not policy.in_eve(p) and (b.C.fetched or str(p) not in b.C.edits):
-        # The keyboard starts on No: this can be a config that runs at login,
-        # and a stray Enter must not be the yes. After a web page was opened
-        # the standing yes does not count, and none is offered.
+        # After a web page was opened the standing yes does not count, and none
+        # is offered.
         r = b.C.ask("write", f"{verb} {short(p)}?" + (f"  {note}" if note else ""), shown or "(empty file)", "Yes, write it",
-                    always="" if b.C.fetched else "Yes, and later edits to it", no_first=True)
+                    always="" if b.C.fetched else "Yes, and later edits to it")
         if r == "no":
             raise Refused("the user said no")
         if r == "folder":
@@ -379,14 +411,15 @@ def save(p, new, note=""):
     return f"{verb}d {short(p)}."
 
 
-def keep(p, moved_to=None):
-    """A copy of a file as it is now, for undo_edit. Goes with the chat."""
+def keep(p, moved_to=None, batch=""):
+    """A copy of a file as it is now, for undo_edit. Goes with the chat.
+    batch: the same for files moved together, which go back together."""
     d = b.C.dir / "undo"
     d.mkdir(mode=0o700, exist_ok=True)
     n = f"{time.time_ns()}"
     if p.exists() and not moved_to:
         shutil.copy2(p, d / n)
-    (d / (n + ".json")).write_text(json.dumps({"path": str(p), "existed": p.exists(), "moved": str(moved_to or "")}))
+    (d / (n + ".json")).write_text(json.dumps({"path": str(p), "existed": p.exists(), "moved": str(moved_to or ""), "batch": batch}))
 
 
 @tool("write", "Create a text file or replace all of one. Outside ~/EVE the user approves it on a card.",
@@ -430,6 +463,20 @@ def undo_edit(a):
         p, copy = Path(r["path"]), j.with_suffix("")
         if want and want not in (str(p), r["moved"]):
             continue
+        if r.get("batch") and not want:
+            both = [(k, json.loads(k.read_text())) for k in sorted(d.glob("*.json"))]
+            both = [(k, x) for k, x in both if x.get("batch") == r["batch"]]
+            if not ask("write", f"Move {'these ' + str(len(both)) + ' files' if len(both) > 1 else 'this'} back?",
+                       "\n".join(short(x["path"]) for _, x in both), "Yes, undo it"):
+                raise Refused("the user said no")
+            stuck = []
+            for k, x in both:
+                if Path(x["path"]).exists() or not Path(x["moved"]).exists():
+                    stuck.append(short(x["path"]))
+                    continue
+                shutil.move(x["moved"], x["path"])
+                k.unlink()
+            return f"{len(both) - len(stuck)} back where they were." + (" Something changed since for: " + ", ".join(stuck[:10]) if stuck else "")
         if not ask("write", "Undo EVE's last change to this file?", short(p), "Yes, undo it"):
             raise Refused("the user said no")
         if r["moved"]:
@@ -446,9 +493,11 @@ def undo_edit(a):
     return "Nothing to undo in this conversation."
 
 
-@tool("files", "Make a folder, or copy, move, rename or trash ONE file or folder. Outside ~/EVE the user approves each on a "
-      "card. Never overwrites; trash goes to the desktop's trash.",
-      {"action": {"type": "string", "enum": ["new_folder", "copy", "move", "rename", "trash"]}, "path": S, "to": S}, ["action", "path"])
+@tool("files", "Make a folder, or copy, move, rename or trash a file or folder. Several at once (copy, move, trash): `paths` instead of "
+      "`path`, and `to` an existing folder; the user approves them together on one card (none for ~/EVE). Never overwrites; trash goes to "
+      "the desktop's trash.",
+      {"action": {"type": "string", "enum": ["new_folder", "copy", "move", "rename", "trash"]}, "path": S,
+       "paths": {"type": "array", "items": S}, "to": S}, ["action"])
 def manage_files(a):
     def place(x):
         p = policy.expand(x)
@@ -459,7 +508,12 @@ def manage_files(a):
         if policy.hidden_off(p) or policy.hidden_off(p.resolve()) or policy.encrypted(p):
             raise Refused("that is hidden or secret")
         return p
-    act_, p = a["action"], place(a["path"])
+    act_ = a["action"]
+    if a.get("paths"):
+        return several(act_, [place(x) for x in dict.fromkeys(a["paths"])], place(a["to"]) if a.get("to") else None)
+    if not (a.get("path") or "").strip():
+        raise Refused("which file? path, or paths")
+    p = place(a["path"])
     if act_ == "new_folder":
         if not policy.in_eve(p) and not gate("files", a, "Make this folder?", short(p)):
             raise Refused("the user said no")
@@ -470,7 +524,7 @@ def manage_files(a):
     if act_ == "trash":
         if len(policy._rel(p).parts) < 2:
             raise Refused("not a whole top-level folder")
-        if not ask("action", "Move this to the trash?", short(p) + ("/  (a folder)" if p.is_dir() else ""), "Yes, trash it", no_first=True):
+        if not ask("action", "Move this to the trash?", short(p) + ("/  (a folder)" if p.is_dir() else ""), "Yes, trash it"):
             raise Refused("the user said no")
         r = subprocess.run(["gio", "trash", "--", str(p)], capture_output=True, text=True, timeout=30)
         if r.returncode:
@@ -496,16 +550,60 @@ def manage_files(a):
     return f"{short(p)} → {short(to)}"
 
 
+def several(act_, ps, to):
+    """Many files, one card with all of them on it (2026-12-24: it was a card
+    each). Everything is checked before he is asked, so a yes is to what will
+    happen, and nothing is half done over a name that was taken."""
+    if act_ not in ("copy", "move", "trash"):
+        raise Refused(f"{act_} takes one path")
+    if len(ps) > 400:
+        raise Refused("400 at most in one go")
+    bad = [p for p in ps if not p.exists()] or [p for p in ps if len(policy._rel(p).parts) < 2]
+    if bad:
+        raise Refused("not there, or a whole top-level folder: " + ", ".join(map(short, bad[:10])))
+    if act_ != "trash":
+        if to is None or not to.is_dir():
+            raise Refused("`to` has to be a folder that exists; new_folder makes one")
+        names = Counter(p.name for p in ps)
+        taken = [n for n, c in names.items() if c > 1 or (to / n).exists() or (to / n).is_symlink()]
+        if taken:
+            raise Refused(f"in {short(to)} these would be there already, or twice: " + ", ".join(taken[:10]))
+        if any(to == p or p in to.parents for p in ps):
+            raise Refused("a folder cannot go into itself")
+    n = f"{len(ps)} file{'s' if len(ps) != 1 else ''}"
+    if not all(map(policy.in_eve, ps + ([to] if to else []))) or act_ == "trash":
+        title = f"Move {n} to the trash?" if act_ == "trash" else f"{act_.capitalize()} {n} to {short(to)}?"
+        if not ask("action", title, "\n".join(short(p) + ("/  (a folder)" if p.is_dir() else "") for p in ps), "Yes, all of them"):
+            raise Refused("the user said no")
+    done, failed, batch = 0, [], str(time.time_ns())
+    for p in ps:
+        try:
+            if act_ == "trash":
+                subprocess.run(["gio", "trash", "--", str(p)], capture_output=True, text=True, timeout=30, check=True)
+            elif act_ == "copy":
+                shutil.copytree(p, to / p.name, symlinks=True) if p.is_dir() else shutil.copy2(p, to / p.name)
+            else:
+                keep(p, moved_to=to / p.name, batch=batch)
+                shutil.move(str(p), str(to / p.name))
+            done += 1
+        except (OSError, shutil.Error, subprocess.SubprocessError) as e:
+            failed.append(f"{short(p)} ({str(getattr(e, 'stderr', '') or e).strip()[:80]})")
+    return {"trash": f"{done} in the trash", "copy": f"{done} copied to {to and short(to)}", "move": f"{done} moved to {to and short(to)}"}[act_] \
+        + (f"; {len(failed)} did not work: " + "; ".join(failed[:10]) if failed else ".")
+
+
 # ── a shell ─────────────────────────────────────────────────────────────
 # She is meant to be like a session started in ~/EVE, and that has a shell.
 # Hers is real, in a box with ~/EVE in it (sandbox.shell): scripts, sums,
 # converting a file she has read. outside=true is the actual system: the
-# read-only commands policy.run_ok knows run at once, anything else is shown
-# to him first. Until 2026-12-22 those were refused, so as not to ask often;
+# read-only commands policy.free knows run at once, joined by | ; && too since
+# 2026-12-24 (every one of the 8 she ran the day before had been a card), and
+# anything else is shown to him first. Until 2026-12-22 those were refused, so as not to ask often;
 # with the box they are rare.
 @tool("bash", "Run a shell command in ~/EVE, sandboxed: python and the usual tools, no network, only ~/EVE and the files you have read. "
       "outside=true runs it on the real system instead: read-only status commands (journalctl, systemctl status, pacman -Q, hyprctl "
-      "clients, df, ps…) at once, anything else after the user approves it.",
+      "clients, df, ps…, piped into grep, head, jq… too) at once, anything else after the user approves it. Not for opening, finding or "
+      "checking on files, apps and windows: find and desktop do that without asking.",
       {"command": S, "outside": B}, ["command"], main=True)
 def bash(a):
     cmd = (a.get("command") or "").strip()
@@ -518,23 +616,19 @@ def bash(a):
         light = not b.C.masked
     else:
         light, wait = False, 120
-        try:
-            words = shlex.split(cmd)
-        except ValueError:
-            words = []
         # A yes to a command is not a yes to a password file it names.
         for w in re.split(r"[\s'\"=:;|&<>()]+", cmd):
             if "/" in w or w.startswith((".", "~")):
                 q = policy.expand(w)
                 if policy.SECRET_NAME.search(q.name) or policy._in_secret_place(q.absolute()):
                     raise Refused(f"{w} is a secret file, and EVE does not touch those")
-        free, _ = policy.run_ok(words) if not re.search(r"[;&|<>`$\n*?(){}]", cmd) else (None, "")
+        free = policy.free(cmd)
         if free and free[0] == "ping" and (b.C.local or b.C.sealed) and free[-1] not in b.C.out.typed \
                 and not re.fullmatch(r"[\d.]+|[0-9a-fA-F:]+", free[-1]):
             free = None                 # a name to ping is a DNS lookup, and a lookup can spell out anything
-        if not free and b.C.ask("command", "Run this command?", cmd, "Yes, run it", no_first=True) == "no":
+        if not free and b.C.ask("command", "Run this command?", cmd, "Yes, run it") == "no":
             raise Refused("the user said no")
-        argv = [os.path.expanduser(x) if x.startswith("~") else x for x in free] if free else ["bash", "-c", cmd]
+        argv = free or ["bash", "-c", cmd]
         env = {k: v for k, v in os.environ.items() if k in ("PATH", "HOME", "LANG", "USER", "XDG_RUNTIME_DIR", "WAYLAND_DISPLAY",
                "HYPRLAND_INSTANCE_SIGNATURE", "DBUS_SESSION_BUS_ADDRESS", "XDG_CURRENT_DESKTOP")}
         env.update(SYSTEMD_PAGER="cat", PAGER="cat", TERM="dumb")

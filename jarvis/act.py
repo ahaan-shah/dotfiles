@@ -98,9 +98,17 @@ def spawn(argv):
 
 def hj(what):
     try:
-        return json.loads(sh(["hyprctl", what, "-j"]) or "null")
+        out = json.loads(sh(["hyprctl", what, "-j"]) or "null")
     except ValueError:
         return None
+    # The scratchpad has no "id" since Hyprland 0.57 (it was a negative one),
+    # so recording a window in it was a KeyError, and an open one was not seen
+    # (2026-12-24). It gets one here, the same for the same name.
+    for x in out if isinstance(out, list) else [out]:
+        for w in (x, *(x.get(k) for k in ("workspace", "activeWorkspace", "specialWorkspace"))) if isinstance(x, dict) else ():
+            if isinstance(w, dict) and str(w.get("name", "")).startswith("special"):
+                w.setdefault("id", -100 - sum(map(ord, w["name"])))
+    return out
 
 
 def lua(s):
@@ -172,7 +180,9 @@ def similar(a, b):
         return 0.0
     if a == b:
         return 1.0
-    if a in b or b in a:
+    # One letter is not a name: "papers" was answered with R, whose id is "r"
+    # (2026-12-24).
+    if (a in b or b in a) and min(len(a), len(b)) > 1:
         return 0.9
     return difflib.SequenceMatcher(None, a, b).ratio()
 
@@ -190,13 +200,15 @@ def _app_dirs():
 _ENTRIES = None
 
 
-def entries():
+def entries(hidden=False):
     """Visible desktop entries; a user copy in ~/.local/share wins (that is how
-    prime-run launchers are made, per the map's Hybrid graphics section)."""
+    prime-run launchers are made, per the map's Hybrid graphics section).
+    hidden: the NoDisplay ones instead, which open files and are in no menu
+    (imv, the default for pictures here)."""
     global _ENTRIES
     if _ENTRIES is not None:
-        return _ENTRIES
-    seen, out = set(), []
+        return _ENTRIES[hidden]
+    seen, out, no_menu = set(), [], []
     for d in _app_dirs():
         for f in sorted(d.glob("*.desktop")) if d.is_dir() else []:
             if f.name in seen:
@@ -210,15 +222,15 @@ def entries():
                     elif sect == "[Desktop Entry]" and "=" in line:
                         k, v = line.split("=", 1)
                         if k in ("Name", "GenericName", "Exec", "StartupWMClass", "NoDisplay",
-                                 "Hidden", "Categories", "Keywords", "Terminal"):
+                                 "Hidden", "Categories", "Keywords", "Terminal", "MimeType"):
                             e.setdefault(k, v.strip())
             except OSError:
                 continue
-            if e.get("NoDisplay") == "true" or e.get("Hidden") == "true" or "Exec" not in e:
+            if e.get("Hidden") == "true" or "Exec" not in e:
                 continue
-            out.append(e)
-    _ENTRIES = out
-    return out
+            (no_menu if e.get("NoDisplay") == "true" else out).append(e)
+    _ENTRIES = {False: out, True: no_menu}
+    return _ENTRIES[hidden]
 
 
 def entry_cmd(e, files=()):
@@ -416,7 +428,48 @@ def _shown_specials():
     return {m["specialWorkspace"]["name"] for m in hj("monitors") or [] if m.get("specialWorkspace", {}).get("id")}
 
 
-def bring_into_view(c):
+def on_screen_area(c):
+    """Does the window's box touch its monitor's? Not whether it is visible: one
+    on a hidden workspace has the coordinates it would be shown at. Only a
+    column scrolled right off the side of the strip has none in common."""
+    m = next((m for m in hj("monitors") or [] if m.get("id") == c.get("monitor")), None)
+    if not m:
+        return True
+    w, h = (m["height"], m["width"]) if m.get("transform", 0) % 2 else (m["width"], m["height"])
+    s = m.get("scale", 1) or 1
+    (x, y), (cw, ch) = c["at"], c["size"]
+    return x < m["x"] + w / s and x + cw > m["x"] and y < m["y"] + h / s and y + ch > m["y"]
+
+
+def window_png(c):
+    """-> one window's picture. Nothing moves and focus stays: "it should be
+    able to take screenshots without changing screens and all" (Ahaan,
+    2026-12-24, after a screenshot of Brave took him to Brave, twice, and
+    fullscreened it). winshot.py says how. Raises winshot.NoShot.
+
+    One case cannot be done like that. Hyprland 0.57 skips a window whose box
+    does not touch the monitor (ScreenshareManager.cpp, onOutputCommit), which
+    is a scrolled-off column, and every protocol goes through that line. A
+    capture already asked for stays waiting, though, and is taken at the first
+    frame the window touches the screen. So it is asked for first, the window
+    is shown, and the view goes back the moment the picture is in: no waiting
+    for the slide to finish, which was 0.7 s of the old way."""
+    import winshot
+    if on_screen_area(c):
+        return winshot.window(c["address"])
+    from concurrent.futures import ThreadPoolExecutor
+    with ThreadPoolExecutor(1) as ex:
+        shot = ex.submit(winshot.grab, c["address"], 3.0)
+        time.sleep(0.05)                    # the request is in before the strip moves
+        undo = bring_into_view(c, settle=False)
+        try:
+            raw = shot.result()
+        finally:
+            undo()
+    return winshot.png(raw)
+
+
+def bring_into_view(c, settle=True):
     """Make a window visible AND on top, so a screen-rectangle capture of it is
     really it. Returns a function that puts back exactly what was there.
 
@@ -439,7 +492,8 @@ def bring_into_view(c):
     # A workspace switch has to finish animating before grim, or the capture is
     # the slide (workspaces run at spd(2), specials at spd(6) in hyprland.lua).
     # A raise on the visible workspace only needs a frame or two.
-    time.sleep(0.7 if switched else 0.12)
+    if settle:
+        time.sleep(0.7 if switched else 0.12)
 
     def restore():
         if before_win and before_win != c["address"] and any(x["address"] == before_win for x in clients()):
@@ -472,6 +526,16 @@ def wins_msg(ws):
 
 # ── capture ──────────────────────────────────────────────────────────────────
 
+def _target_window(match):
+    """-> (window|None, what to call it, error)."""
+    match = refine_match(match, _SAID[0])
+    ws = find_windows(match) if match else find_windows("active")
+    if not ws:
+        return None, None, f"no open window matches “{match}”"
+    c = ws[0]
+    return c, f"{label(c)}" + (f" ({c['title'][:40]})" if c.get("title") and norm(label(c)) not in norm(c["title"]) else ""), None
+
+
 def _target_geom(target, match, dry, keep_view=False):
     """-> (geometry|None, what, undo, error)."""
     noop = lambda: None
@@ -483,12 +547,9 @@ def _target_geom(target, match, dry, keep_view=False):
     if target == "full":
         _, g = monitor_geom()
         return g, "the screen", noop, None
-    match = refine_match(match, _SAID[0])
-    ws = find_windows(match) if match else find_windows("active")
-    if not ws:
-        return None, None, noop, f"no open window matches “{match}”"
-    c = ws[0]
-    what = f"{label(c)}" + (f" ({c['title'][:40]})" if c.get("title") and norm(label(c)) not in norm(c["title"]) else "")
+    c, what, err = _target_window(match)
+    if err:
+        return None, None, noop, err
     if dry:
         return geom(c), what, noop, None
     undo = bring_into_view(c)
@@ -499,16 +560,25 @@ def screenshot(a, dry):
     target, dest = a["target"], a.get("dest", "both")
     if a.get("delay") and not dry:
         time.sleep(min(a["delay"], 30))
-    g, what, undo, err = _target_geom(target, a.get("match"), dry)
+    c = None
+    if target == "window":
+        c, what, err = _target_window(a.get("match"))
+        g = c and geom(c)
+    else:
+        g, what, _, err = _target_geom(target, None, dry)
     if err:
         return Result("done" if err == "cancelled" else "error", "Screenshot cancelled" if err == "cancelled" else err)
     path = SHOTS / time.strftime("%Y-%m-%d-%H%M%S_jarvis.png")
     if dry:
-        return Result("done", f"[dry] grim -g '{g}' → {dest} ({path if dest != 'clipboard' else 'clipboard'}) — {what}")
-    try:
+        return Result("done", f"[dry] {'window' if c else 'grim -g'} '{g}' → {dest} ({path if dest != 'clipboard' else 'clipboard'}) — {what}")
+    if c:
+        import winshot
+        try:
+            png = window_png(c)
+        except winshot.NoShot as e:
+            return Result("error", f"Screenshot failed: {e}")
+    else:
         png = subprocess.run(["grim", "-g", g, "-"], capture_output=True, timeout=10).stdout
-    finally:
-        undo()
     if not png:
         return Result("error", "Screenshot failed (grim returned nothing)")
     where = []
@@ -653,9 +723,10 @@ def open_app(a, dry):
         cmd = f"{shlex.quote(pref('DEFAULT_TERMINAL') or 'kitty')} -e {cmd}"
     if dry:
         return Result("done", f"[dry] exec {cmd} {wins_msg(ws)}" + (f" (also matched: {', '.join(x.get('Name', x['id']) for x in alts)})" if alts else ""))
-    exec_cmd(cmd, ws)
-    return Result("done", f"Opened {name}{where}" + (f" on workspace {ws}" if ws else "") if where
-                  else f"Opened {name} {wins_msg(ws)}")
+    # Whether a window came of it is part of the answer (2026-12-24): told only
+    # "Opened", she went on to `which` and `hyprctl clients` to see.
+    up = ("its window is up" if exec_cmd(cmd, ws) else "no window yet") if ws else open_and_see(cmd, name)
+    return Result("done", f"Opened {name}{where}" + (f" on workspace {ws}" if ws else "") + f": {up}")
 
 
 def close_app(a, dry, confirmed=False):
@@ -719,7 +790,7 @@ def window(a, dry):
         raise_window(c)
         return Result("done", f"Switched to {label(c)}")
     exprs = {"focus": f"hl.dsp.focus({{ {w} }})",
-             "move": f"hl.dsp.window.move({{ workspace = {ws}, {w}, follow = false }})" if ws else None,
+             "move": f"hl.dsp.window.move({{ workspace = {lua(ws) if isinstance(ws, str) else ws}, {w}, follow = false }})" if ws else None,
              "fullscreen": f"hl.dsp.window.fullscreen({{ {w} }})",
              "float": f"hl.dsp.window.float({{ action = 'toggle', {w} }})"}
     if not exprs[act]:
@@ -1401,6 +1472,27 @@ def find_files(name=None, folder=None, kind=None, latest=False, recursive=True, 
     exact = [p for p in found if norm(stem(p)) == want]
     whole = scored and scored[0][0] >= 1.0
     found = exact + [p for p in found if p not in exact]
+    split = lambda x: [w for w in re.split(r"[^a-z0-9]+", x) if w]
+    hit = lambda t, ws: any(w == t or (len(t) > 3 and w.startswith(t)) for w in ws)
+    if len(toks) > 1 and not exact and not any(all(hit(t, split(stem(p))) for t in toks) for p in found[:20]):
+        # The words split between the folder and the name, which is how he says
+        # it: "priya invoice" is Invoices/Priya March.pdf. Two like that took
+        # her four searches and fourteen (2026-12-24, from her
+        # log). At least one has to be in the name, so a folder's name alone
+        # still does not make everything in it a match.
+        # Whole words, or the start of a long one: "mi" is not MINISTRY.
+        across = []
+        for p in paths:
+            low = p[len(home):].lower()
+            if all(t in low for t in toks):
+                up, st = split(os.path.dirname(low)), split(stem(p))
+                n = sum(hit(t, st) for t in toks)
+                if n and all(hit(t, st) or hit(t, up) for t in toks):
+                    across.append((-n, low.count("/"), len(low), p))
+        if across:
+            # Without the rest, which only have the letters: with them "open the
+            # priya invoice" is a "which one?" over one real match.
+            found, whole = [x[-1] for x in sorted(across)], True
     if latest:
         found.sort(key=mtime, reverse=True)
     return [Path(p) for p in found[:limit]], root if folder else None, None, not (exact or whole)
@@ -1459,6 +1551,45 @@ def launch_file(p, ws=None, page=None):
     if e and e.get("Terminal") == "true":       # same trap as above, any terminal app
         cmd = f"{shlex.quote(pref('DEFAULT_TERMINAL') or 'kitty')} -e {cmd}"
     return cmd, (e.get("Name") if e else "default app")
+
+
+def open_with(p, app):
+    """-> (command, the app's name, it says it opens this kind of file) or None
+    when there is no such app. The last one matters: kitty given a script runs
+    it, so an app that does not name the type, or is a terminal, is asked about."""
+    e, _ = find_entry(app)
+    # By its exact name only: nobody can see these to misremember one.
+    e = next((x for x in entries(hidden=True) if norm(app) in (norm(x["id"]), norm(x.get("Name", "")))), e)
+    if not e:
+        return None
+    mime = "inode/directory" if p.is_dir() else sh(["xdg-mime", "query", "filetype", str(p)]).strip()
+    types = {t.strip() for t in e.get("MimeType", "").split(";") if t.strip()}
+    knows = bool(mime) and (mime in types or mime.split("/")[0] + "/*" in types or
+                            ("text/plain" in types and bool(TEXTY.match(mime) or mime == "inode/x-empty")))
+    if "TerminalEmulator" in e.get("Categories", "") or norm(exec_name(e)) in {norm(t) for t in TERMINALS}:
+        knows = False
+    cmd = shlex.join(entry_cmd(e, [str(p)]))
+    if e.get("Terminal") == "true":
+        cmd = f"{shlex.quote(pref('DEFAULT_TERMINAL') or 'kitty')} -e {cmd}"
+    return cmd, e.get("Name", e["id"]), knows
+
+
+def open_and_see(cmd, name, wait=5.0):
+    """Launch, and say whether a window came of it, so that nobody has to go
+    and look: "open … in docview" was one launch and two commands to check on
+    it, three cards in all (2026-12-24). name: the file's; an app that opens it
+    in a window it already has puts that in the title."""
+    before, word = {c["address"]: c.get("title") for c in clients()}, norm(name)[:16]
+    exec_cmd(cmd)
+    end = time.monotonic() + wait
+    while time.monotonic() < end:
+        time.sleep(0.15)
+        now = clients()
+        if any(c["address"] not in before for c in now):
+            return "its window is up"
+        if word and any(before[c["address"]] != c.get("title") and word in norm(c.get("title", "")) for c in now):
+            return "it is up, in a window that was open already"
+    return f"no new window in {wait:.0f} s, so it may be in one that was open already, or still starting"
 
 
 RECENCY = re.compile(r"\b(the\s+)?(last|latest|newest|most\s+recent|recent)\b", re.I)

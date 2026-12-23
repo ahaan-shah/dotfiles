@@ -99,7 +99,9 @@ QtObject {
         if (path !== root._previewPath) return   // superseded by a newer selection
 
         if (mime.startsWith("image/")) {
-            root.preview = { type: "image", source: "file://" + path }
+            // Encoded: a # or a % in the name made it a different file, and the
+            // preview stayed empty (2026-12-24).
+            root.preview = { type: "image", source: "file://" + encodeURI(path).replace(/#/g, "%23").replace(/\?/g, "%3F") }
             root.previewToken++
         } else if (mime === "application/pdf") {
             root._pdfCallPath = path

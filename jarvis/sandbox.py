@@ -34,6 +34,20 @@ RELAY = "/run/eve/relay.py"
 RULES = "/run/eve/rules.md"         # who she is, for a CLI that takes that as a file
 
 
+# IN where it is a path: not the middle of a longer one, nor /home/evelyn.
+_IN = re.compile(r"(?<![\w.~-])" + re.escape(IN) + r"(?![\w-]|\.\w)")
+
+
+def outside(text):
+    """What a model wrote, with the room's home as the real one. `~` is IN in
+    there, so a model that spells a path out writes one that exists nowhere
+    out here: a screenshot came back as ![Screenshot](/home/eve/Pictures/…),
+    which could not be drawn, or opened with a click (2026-12-24). Never
+    inside a web address: that would put his user name in it."""
+    parts = re.split(r"(https?://\S+)", str(text or ""))
+    return "".join(p if i % 2 else _IN.sub(lambda _: str(HOME), p) for i, p in enumerate(parts))
+
+
 class NoBox(Exception):
     pass
 

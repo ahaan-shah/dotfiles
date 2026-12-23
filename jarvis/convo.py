@@ -16,6 +16,7 @@ hook process and three marker files they left for each other.
                  notifications): every search and address is shown to him
                  before it goes (broker.outbound)
     ok           files he attached or said yes to: they ask once
+    web          he said yes to the web for this whole chat, whatever was read
 """
 import json
 import os
@@ -108,6 +109,13 @@ class Convo:
     def sealed(self):
         return is_sealed(self.sid)
 
+    @property
+    def web_free(self):
+        return (self.dir / "web").exists()
+
+    def free_web(self):
+        self._add("web", "yes\n")
+
     def saw_local(self, what, text=""):
         self._add("local", " ".join(str(what).split())[:200] + "\n")
         before = set(self.out.shingles)
@@ -143,13 +151,16 @@ class Convo:
         self.out.said(masked)
 
     # ── the card ────────────────────────────────────────────────────────
-    def ask(self, kind, title, body, yes="Yes", always="", no_first=False, action="", **peek):
+    def ask(self, kind, title, body, yes="Yes", always="", action="", **peek):
         """Put a card on the bar and wait. -> "yes" | "folder" (the third
-        button) | "no". The card shows real values: it is his screen."""
+        button) | "no". The card shows real values: it is his screen. The
+        keyboard starts on Yes on every one (Ahaan, 2026-12-24: "put the
+        default for requests on the yes instead of the no"); the bar ignores
+        Enter for the card's first moment, JarvisState.enter()."""
         aid = f"b{time.time_ns()}"
         un = self.vault.unmask
         self.emit(ev="approve", dir=str(self.asks), id=aid, kind=kind, command=un(body), description=un(title), yes=yes,
-                  action=action, always=always, pick="no" if no_first else "",
+                  action=action, always=always,
                   peek_image=peek.get("peek_image", ""), peek_text=un(peek.get("peek_text", "")))
         ans, end = self.asks / (aid + ".ans"), time.monotonic() + ASK_WAIT
         while time.monotonic() < end and not self.stopped and self.asks.is_dir():

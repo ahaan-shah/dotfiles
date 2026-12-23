@@ -85,6 +85,15 @@ Scope {
             try { f = JSON.parse(fields) } catch (e) { return "bad fields" }
             return TodoState.edit(id, f) ? "edited" : "no such task, or empty text"
         }
+        // EVE ticking a task off, or back on (2026-12-24): edit() above leaves
+        // `done` alone, so she had no way to. The panel's own toggle, so the
+        // task's reminder goes with it the same way.
+        function check(id: string, on: bool): string {
+            const x = TodoState.items.find(t => t.id === id)
+            if (!x) return "no such task"
+            if (x.done !== on) TodoState.toggle(id)
+            return "ok"
+        }
         function remove(id: string): string {
             const x = TodoState.items.find(t => t.id === id)
             if (!x) return "no such task"

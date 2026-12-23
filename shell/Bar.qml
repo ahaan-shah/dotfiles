@@ -5906,10 +5906,7 @@ Scope {
                     if (event.key === Qt.Key_Left) JarvisState.approvePick = Math.max(0, JarvisState.approvePick - 1)
                     else if (event.key === Qt.Key_Right)
                         JarvisState.approvePick = Math.min(c.always ? 2 : 1, JarvisState.approvePick + 1)
-                    else if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) {
-                        if (JarvisState.approveYes) JarvisState.allow()
-                        else JarvisState.deny()
-                    }
+                    else if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) JarvisState.enter(event.isAutoRepeat)
                     else if (event.key === Qt.Key_Escape) JarvisState.deny()
                     else return
                 }

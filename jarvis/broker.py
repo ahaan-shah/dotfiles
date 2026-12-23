@@ -40,6 +40,7 @@ Tiers, decided here and not by the model:
 """
 import json
 import os
+import re
 import socket
 import subprocess
 import threading
@@ -126,15 +127,23 @@ def outbound(kind, value):
     why = C.out.bad(value)
     if why:
         raise Refused(why + ". Ask for the same thing without it.")
-    if C.local or C.sealed:
-        # Something private was read: every one is shown to him. It used to
-        # switch the web off for the rest of the chat, which protected no
-        # better than his own eyes and stopped her in the middle of a job.
-        why = "something private was read in this chat" if C.sealed else C.out.search(value) if kind == "search" else C.out.page(value)
-        # He sees the exact words, and the keyboard starts on No.
-        if why and not ask("action", ("Search the web for this?" if kind == "search" else "Open this address?") + f"  ({why})",
-                           value, "Yes, send it", no_first=True):
-            raise Refused("the user said no to sending that. Put it in a few plain words of your own, or go on without it")
+    # His call, on the exact words (2026-12-24: "How about it asks me if it can
+    # go on? I can decide since its my file"). One yes can stand for the rest
+    # of the chat; the first two kinds are asked every time even so.
+    why, always = C.out.personal(value), ""
+    if not why and (C.local or C.sealed):
+        why = C.out.carries(kind, value)
+        if not why and not C.web_free:
+            why = "something private was read in this chat" if C.sealed else C.out.search(value) if kind == "search" else C.out.page(value)
+            always = "Yes, for this whole chat"
+    if not why:
+        return
+    r = C.ask("action", ("Search the web for this?" if kind == "search" else "Open this address?") + f"  ({why})", value, "Yes, send it",
+              always=always)
+    if r == "no":
+        raise Refused("the user said no to sending that. Put it in a few plain words of your own, or go on without it")
+    if r == "folder":
+        C.free_web()
 
 
 def hook(q):
@@ -189,6 +198,8 @@ def real(v):
 
 
 def offered():
+    d = TOOLS["desktop"]["schema"]
+    d["description"] = d["description"].split("\n")[0] + "\n" + brief() + "\nhelp{about}: full usage of one action"
     return [t for t in TOOLS.values() if t["main"] and (not t["only"] or C.provider in t["only"])]
 
 
@@ -199,6 +210,30 @@ def usage(name):
         f"{k}{'' if k in t['inputSchema']['required'] else '?'} ({kind(p)})" for k, p in t["inputSchema"]["properties"].items())
 
 
+def meant(name, args):
+    """args as the tool wants them. Models write "True", "20%" or "Wi-Fi", and
+    a tool that tests for a real True then did nothing and said it had
+    (2026-12-24: `outside: "True"` is in the log; `mute: "true"` was dropped)."""
+    props, out = TOOLS[name]["schema"]["inputSchema"]["properties"], dict(args)
+    flat = lambda x: re.sub(r"[^a-z0-9]", "", x.lower())
+    for k, v in args.items():
+        p = props.get(k) or {}
+        kind, word = p.get("type"), v.strip().lower() if isinstance(v, str) else None
+        if kind == "boolean" and word in ("true", "yes", "on", "false", "no", "off"):
+            out[k] = word in ("true", "yes", "on")
+        elif kind == "integer" and word and re.fullmatch(r"[+-]?\d+ ?%?", word):
+            out[k] = int(word.rstrip("% "))
+        elif kind == "integer" and isinstance(v, float) and v == int(v):
+            out[k] = int(v)
+        elif kind == "string" and isinstance(v, (int, float)) and not isinstance(v, bool):
+            out[k] = str(v)
+        elif kind == "array" and isinstance(v, str):
+            out[k] = [v]
+        if word and "enum" in p and v not in p["enum"]:
+            out[k] = next((e for e in p["enum"] if flat(e) == flat(v)), v)
+    return out
+
+
 def _fits(name, args):
     """The one mistake a one-line summary invites: a wrong argument name."""
     s = TOOLS[name]["schema"]["inputSchema"]
@@ -206,16 +241,38 @@ def _fits(name, args):
         and all(k in args for k in s["required"])
 
 
-@tool("desktop", """Everything on the user's desktop. action, and args as an object ("?" optional):
-open_url{url | query, site?} open_app{app} open_file{path} show_in_files{path} close_app{app} window{action: focus|move|fullscreen|float|workspace, app?, workspace?}
-todo{action: list|add|edit|remove|show, text?, new_text?, due?, at?, urgent?, important?} reminder{action: list|add|edit|remove|show, text?, new_text?, in_minutes?, at?, date?} agenda{date?} calendar{date?} notes{action: read|append|replace|show, text?}
-music{action: play_pause|next|previous|shuffle|repeat|state|open} play_spotify{link} queue_music{action: add|list|clear, link?, title?} volume{level?, change?, mute?} (empty: tells it) brightness{level?, change?} audio{action: outputs|output|apps|app_output|app_volume, device?, app?, level?}
-wifi{action: status|list|connect|disconnect|on|off, name?} bluetooth{action: status|on|off|connect|disconnect, device?} power{action: profile|night_light, value?} session{action: lock|sleep|hibernate|logout|reboot|shutdown|status|cancel, in_minutes?}
-panel{name, close?} spaces{action: list|go|next|previous|home|show, to?} settings{action: get|set|options, name, value?} wallpaper{query?, random?, list?} notifications{action: list|clear|dnd|show, value?} keybinds{query?}
-screenshot{target: full|window|region, dest?: file|clipboard|both} (a picture for the user) record{action: start|stop, target?, seconds?, audio?} clipboard{text} downloads{count?} gita{action: read|search|open, ref?, query?} (use it over memory for verses) docs{topic} (man pages, Arch Wiki)
-files{action: new_folder|copy|move|rename|trash, path, to?} undo_edit{path?} system{action: update|install|remove|firewall_on|firewall_off, package?} (needs root; the user types the password)
-ipc{target?, function?, args?}: any call the Quickshell shell offers; with no target, lists them
-help{about}: full usage of one action""",
+# What an action's arguments do not say by themselves.
+HINTS = {
+    "open_app": "waits for its window",
+    "open_file": "path or words of its name; finds the app, waits for the window: nothing to look up or check",
+    "window": "workspace: 1-10, empty or scratchpad; move goes to an empty one if none is given and says where, so nothing to look up; "
+              "focus, workspace and fullscreen change what the user is looking at: only when asked to",
+    "todo": "due, date: today, tomorrow, a weekday or YYYY-MM-DD, everywhere; at: 18:30 or 6pm",
+    "agenda": "days: that many from date on, for \"this week\"",
+    "volume": "empty: tells it", "brightness": "empty: tells it",
+    "screenshot": "a picture for the user; a window is taken where it is, so never go to it first",
+    "record": "stop says where the file is", "gita": "use it over memory for verses", "docs": "man pages, Arch Wiki",
+    "status": "battery, CPU, heat, memory, disk, network and what is using the most, in one go",
+    "files": "paths: many at once, one yes for all", "system": "needs root; the user types the password",
+    "ipc": "any call the Quickshell shell offers; with no target, lists them",
+}
+
+
+def brief():
+    """One line for each action, from its own argument list. Written by hand
+    until 2026-12-24, and it had drifted: ten actions had arguments it did not
+    name, screenshot's `window` among them, so she went to Brave and
+    fullscreened it to take its picture. What is not said here does not exist
+    for the model."""
+    def one(n, t):
+        p = t["schema"]["inputSchema"]
+        args = ", ".join(k + ("" if k in p["required"] else "?") + (": " + "|".join(v["enum"]) if "enum" in v else "")
+                         for k, v in p["properties"].items())
+        return n + (f"{{{args}}}" if args else "") + (f" ({HINTS[n]})" if n in HINTS else "")
+    return "\n".join(one(n, t) for n, t in TOOLS.items() if not t["main"])
+
+
+@tool("desktop", "Everything on the user's desktop. action, and args as an object (\"?\" optional):\n",
       {"action": S, "args": {"type": "object"}}, ["action"], leaves=True, main=True)
 def desktop(a):
     name, args = str(a.get("action") or ""), a.get("args") or {}
@@ -229,6 +286,7 @@ def desktop(a):
     t = TOOLS.get(name)
     if not t or t["main"]:
         raise Refused("no such action; they are: " + ", ".join(k for k, x in TOOLS.items() if not x["main"]))
+    args = meant(name, args) if isinstance(args, dict) else {}
     if not _fits(name, args):
         raise Refused("wrong arguments. " + usage(name))
     C.emit(ev="step", tool=name, label="")      # the card says which, not "desktop"
@@ -256,6 +314,7 @@ def call(name, args):
     if not t or t not in offered():
         return [text(f"unknown tool {name}")], True
     try:
+        args = meant(name, args)
         out = run(name, args)
         blocks = [{"type": "image", "data": base64.b64encode(x.data).decode(), "mimeType": x.mime} if isinstance(x, Image)
                   else text(x) for x in (out if isinstance(out, list) else [out])]

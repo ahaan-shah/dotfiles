@@ -116,7 +116,24 @@ Item {
             anchors.left: eveLbl.right; anchors.leftMargin: 10
             anchors.right: modelChip.left; anchors.rightMargin: 12
             y: Math.max(12, head.cy - height / 2)
-            opacity: card.fade
+            // One status goes and the next comes, instead of a cut (Ahaan,
+            // 2026-12-24: "natural and slower"). `said` is what is drawn;
+            // everything that is not a status changes at once, as before.
+            property real there: 1
+            readonly property string word: card.oneLine && card.r && card.r.msg ? card.r.msg : ""
+            property string said: ""
+            onWordChanged: {
+                // r's own kind: card.kind can still be the last card's here.
+                if (card.r && card.r.kind === "status" && said !== "") { turnOver.restart(); return }
+                turnOver.stop(); there = 1; said = word
+            }
+            SequentialAnimation {
+                id: turnOver
+                NumberAnimation { target: headText; property: "there"; to: 0; duration: 220; easing.type: Easing.InOutSine }
+                ScriptAction { script: headText.said = headText.word }
+                NumberAnimation { target: headText; property: "there"; to: 1; duration: 420; easing.type: Easing.InOutSine }
+            }
+            opacity: card.fade * there
             // Nothing for a new chat, and nothing when the title is only the
             // prompt under it over again: a chat is named after its first
             // message (chat.py title_of).
@@ -125,7 +142,7 @@ Item {
                 const q = card.r && card.r.query ? card.r.query.replace(/\s+/g, " ").trim() : ""
                 return card.kind === "reply" && t !== "" && q.indexOf(t.replace(/…$/, "")) === 0 ? "" : t
             }
-            text: card.limit ? JarvisState.limitText(card.limit) : card.oneLine ? (card.r && card.r.msg ? card.r.msg : "") : title
+            text: card.limit ? JarvisState.limitText(card.limit) : card.oneLine ? said : title
             textFormat: Text.PlainText
             wrapMode: card.kind === "error" ? Text.Wrap : Text.NoWrap
             maximumLineCount: card.kind === "error" ? 3 : 1
@@ -891,7 +908,7 @@ Item {
         Item {
             id: peekImg
             readonly property string src: card.kind === "approve" && card.r && card.r.peekImage
-                                          ? "file://" + card.r.peekImage : ""
+                                          ? Md.fileUrl(card.r.peekImage) : ""
             readonly property real aspect: pk.implicitHeight > 0 ? pk.implicitWidth / pk.implicitHeight : 1.6
             readonly property real picW: Math.min(width, col.peekRoom * aspect)
             visible: src !== ""
@@ -1343,36 +1360,44 @@ Item {
     // the rows here, and its alt text under it. A click opens the full image:
     // the browser for a URL, the default viewer (imv) for a file. One that
     // fails to load says so and keeps the link, rather than leaving a hole.
-    function imageSrc(u) {
+    // chat.py's `files` says where a local one really is. While the reply
+    // streams there is none yet, so a full path is tried as it stands.
+    function imagePath(u, known) {
         u = String(u || "")
-        if (u.startsWith("~/")) return "file://" + (Quickshell.env("HOME") || "") + u.slice(1)
-        if (u.startsWith("/")) return "file://" + u
-        return u
+        if (known) return known.path
+        if (r && !r.streaming) return ""
+        return u.startsWith("~/") ? (Quickshell.env("HOME") || "") + u.slice(1) : u.startsWith("/") ? u : ""
     }
     Component {
         id: imageBlock
         Item {
             id: ib
             readonly property var b: parent ? parent.modelData : null
-            readonly property string want: b ? card.imageSrc(b.url) : ""
-            readonly property bool local: want.startsWith("file://")
+            readonly property string url: b ? String(b.url || "") : ""
+            readonly property bool local: Md.isLocal(url)
+            readonly property string path: local ? card.imagePath(url, card.r && card.r.files ? card.r.files[url] : null) : ""
+            readonly property string want: !local ? url : path !== "" ? Md.fileUrl(path) : ""
+            // The reply is finished and there is no such file: nothing to
+            // load, and nothing a click could open.
+            readonly property bool gone: local && url !== "" && path === "" && !!card.r && !card.r.streaming
+            readonly property bool failed: gone || pic.status === Image.Error
             // Sealed: a web image is not fetched at all, only named.
             readonly property bool held: card.sealed && !local
             readonly property string src: held ? "" : want
             readonly property real aspect: pic.implicitHeight > 0 ? pic.implicitWidth / pic.implicitHeight : 1.6
             readonly property real picW: Math.min(width, 380 * aspect)
             readonly property real picH: picW / aspect
-            implicitHeight: (held ? 34 : pic.status === Image.Ready ? picH : pic.status === Image.Error ? 34 : 140)
+            implicitHeight: (held ? 34 : failed ? 34 : pic.status === Image.Ready ? picH : 140)
                             + (cap.visible ? cap.height + 6 : 0)
             height: implicitHeight
             function open() {
-                if (local) JarvisState.openPath(decodeURIComponent(src.slice(7)))
+                if (local) JarvisState.openPath(path)
                 else Qt.openUrlExternally(src)
             }
 
             // Loading: a panel-coloured block the size a picture usually is.
             Rectangle {
-                visible: !ib.held && (pic.status === Image.Loading || pic.status === Image.Null)
+                visible: !ib.held && !ib.failed && (pic.status === Image.Loading || pic.status === Image.Null)
                 width: parent.width; height: 140
                 radius: 10
                 color: Qt.tint(Theme.bg, Theme.alpha(Theme.text, 0.055))
@@ -1423,21 +1448,21 @@ Item {
                 font.family: Theme.font; font.pixelSize: Theme.fsSub + 1
                 color: Theme.dimmer
             }
-            // Failed: say so, and keep it one click from the browser.
+            // Failed: say so, and keep it one click from the browser or viewer.
             Text {
-                visible: pic.status === Image.Error
+                visible: ib.failed
                 width: parent.width; height: 34
                 verticalAlignment: Text.AlignVCenter
-                text: "󰋩  couldn't load this image — open it"
+                text: ib.gone ? "󰋩  no such picture: " + ib.url : "󰋩  couldn't load this image — open it"
                 elide: Text.ElideRight
                 font.family: Theme.font; font.pixelSize: Theme.fsSub + 1
                 color: Theme.dim
-                HoverHandler { cursorShape: Qt.PointingHandCursor }
-                TapHandler { onTapped: ib.open() }
+                HoverHandler { enabled: !ib.gone; cursorShape: Qt.PointingHandCursor }
+                TapHandler { enabled: !ib.gone; onTapped: ib.open() }
             }
             Text {
                 id: cap
-                visible: !!(ib.b && ib.b.alt) && pic.status !== Image.Error
+                visible: !!(ib.b && ib.b.alt) && !ib.failed
                 y: (pic.status === Image.Ready ? ib.picH : 140) + 6
                 width: parent.width
                 horizontalAlignment: Text.AlignHCenter

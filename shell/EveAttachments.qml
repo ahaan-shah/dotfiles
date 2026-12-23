@@ -8,6 +8,7 @@
 // the boxes handle). `maxW` caps the row, so a long name ellipsises instead
 // of pushing the text out of the box; past `maxChips` the rest are a "+N".
 import QtQuick
+import "EveMarkdown.js" as Md
 
 Row {
     id: row
@@ -40,7 +41,7 @@ Row {
                 Image {
                     anchors.fill: parent
                     visible: chip.modelData.image && status === Image.Ready
-                    source: chip.modelData.image ? "file://" + chip.modelData.path : ""
+                    source: chip.modelData.image ? Md.fileUrl(chip.modelData.path) : ""
                     sourceSize.width: 64; sourceSize.height: 64
                     fillMode: Image.PreserveAspectCrop
                     asynchronous: true

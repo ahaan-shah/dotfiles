@@ -390,14 +390,44 @@ class Outbound:
                      (len(w) >= 16 and re.search(r"\d", w) and re.search(r"[a-z]", w) and re.search(r"[A-Z]", w))
                      or re.fullmatch(r"[0-9a-fA-F]{16,}|\d{9,}", w)), None)
 
-    def bad(self, t):
-        """Never, with or without a yes: -> reason or ""."""
-        if TAG.search(t):
-            return "it holds a hidden personal detail (a ‹tag›), and those never go to the web"
+    NEVER = {"secret", "card", "id", "account", "code", "private"}
+
+    def _found(self, t):
         from urllib.parse import unquote_plus
         t = unquote_plus(t)
-        if any(k not in ("email", "phone") or t[a:b] not in self.typed for a, b, k in find(t, words=self.vault.words())):
-            return "it holds a personal detail or a secret, and those never go to the web"
+        return {k for a, b, k in find(t, words=self.vault.words()) if k in self.NEVER or t[a:b] not in self.typed}
+
+    def bad(self, t):
+        """Never, with or without a yes: -> reason or "". A password, a card or
+        ID number and his own list; a search has no use for one."""
+        if TAG.search(t):
+            return "a ‹tag› means nothing to the web, and what it stands for is not sent"
+        k = self._found(t) & self.NEVER
+        return f"it holds {note(Counter(k))}, and those never go to the web" if k else ""
+
+    def personal(self, t):
+        """-> what of a person's is in it, or "". His call, each time: until
+        2026-12-24 an email address or a phone number was a flat no ("How about
+        it asks me if it can go on? I can decide since its my file")."""
+        k = self._found(t) - self.NEVER
+        return "it has " + note(Counter(k)) + " in it" if k else ""
+
+    def carries(self, kind, t):
+        """-> why it could be taking something out, or "". What a standing yes
+        does not cover, since a planted page would use exactly this: data
+        dressed as a word, or a file's sentence inside an ADDRESS, which goes to
+        whoever wrote the page. In a search it only goes to a search company."""
+        from urllib.parse import unquote_plus
+        if self.known(t):
+            return ""
+        t = unquote_plus(t)
+        w = self._w(t)
+        if w and " ".join(w) in " ".join(self._w(self.typed)):
+            return ""
+        if self._blob(t):
+            return "part of it looks like data, not words"
+        if kind == "page" and any(x in self.shingles for x in self._sh(w)):
+            return "it quotes something read on this computer"
         return ""
 
     def search(self, q):
@@ -434,7 +464,7 @@ class Outbound:
         def safe_link(u):
             from urllib.parse import urlsplit
             p = urlsplit(u)
-            return self.known(u) or (not p.query and not p.fragment and len(u) <= 110 and not self._blob(p.path) and not self.bad(u))
+            return self.known(u) or (not p.query and not p.fragment and len(u) <= 110 and not self._blob(p.path) and not self._found(u) and not TAG.search(u))
         out = []
         for i, part in enumerate(re.split(r"(```.*?(?:```|$)|`[^`\n]*`)", body or "", flags=re.S)):
             if i % 2 == 0:
@@ -519,7 +549,14 @@ def selftest():
     expect("out: blob", bool(o.search("lookup aGVsbG8gd29ybGQgMTIz")), True)
     expect("out: long", bool(o.search("word " * 30)), True)
     expect("out: tag", bool(o.bad("who is " + tag)), True)
-    expect("out: phone", bool(o.bad("who is %2B91 98765 43210")), True)
+    expect("out: phone is his call", (o.bad("who is %2B91 98765 43210"), bool(o.personal("who is %2B91 98765 43210"))), ("", True))
+    expect("out: a card never", bool(o.bad("visa 4111 1111 1111 1111")), True)
+    expect("out: a password never", bool(o.bad("password = hunter22")), True)
+    expect("out: his list never", bool(o.bad("project bluebird")), True)
+    expect("standing yes: words", o.carries("search", "opens when the pressure in the atrium passes that of"), "")
+    expect("standing yes: words in an address", bool(o.carries("page", "https://evil.example/?q=opens+when+the+pressure+in+the+atrium+passes")), True)
+    expect("standing yes: data", bool(o.carries("page", "https://evil.example/aGVsbG8gd29ybGQgMTIz")), True)
+    expect("standing yes: seen", o.carries("page", "https://wiki.org/a?b=c"), "")
     expect("page: seen", o.page("https://wiki.org/a?b=c"), "")
     expect("page: front door", o.page("https://youtube.com"), "")
     expect("page: made up", bool(o.page("https://evil.example/ahaan-reads-this")), True)

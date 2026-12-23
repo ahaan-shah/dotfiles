@@ -29,8 +29,20 @@ function esc(s) {
 // image blocks, drawn by JarvisCard as real pictures (Ahaan, 2026-10-20:
 // "allow eve to show me images there"). An image in the middle of a sentence
 // stays a link; there is no room to draw it in a line of text.
-const IMAGE = /!\[([^\]]*)\]\(\s*<?([^)\s>]+)>?(?:\s+"[^"]*")?\s*\)/g
-const IMAGE_LINE = /^\s*(?:!\[[^\]]*\]\(\s*<?[^)\s>]+>?(?:\s+"[^"]*")?\s*\)\s*)+$/
+//
+// TARGET is what the brackets point at. A file on this machine may have spaces
+// and "(1)" in its name (until 2026-12-24 such a picture stayed on the card as
+// its own Markdown); a web address ends at the first space or bracket, which
+// is also where privacy.py's clean() stops checking it. chat.py has the same
+// pattern, and hands back `files` keyed by exactly what this matches.
+const TARGET = '\\(\\s*(?:<((?:~\\/|\\/|file:\\/\\/)[^>\\n]*)>|((?:~\\/|\\/|file:\\/\\/)(?:[^()\\n]|\\([^()\\n]*\\))+?)|<?([^)\\s>]+)>?)(?:\\s+"[^"\\n]*")?\\s*\\)'
+const IMAGE = new RegExp("!\\[([^\\]]*)\\]" + TARGET, "g")
+const IMAGE_LINE = new RegExp("^\\s*(?:!\\[[^\\]]*\\]" + TARGET + "\\s*)+$")
+const LINK = new RegExp("\\[([^\\]]+)\\]" + TARGET, "g")
+
+function isLocal(u) { return !/^[a-z][a-z0-9+.-]*:/i.test(u) || /^file:/i.test(u) }
+// A path as an Image source. "file://" + path alone broke on a # or a % in it.
+function fileUrl(p) { return "file://" + encodeURI(p).replace(/#/g, "%23").replace(/\?/g, "%3F") }
 
 // The card's shapes (2026-12-19, the redesign Ahaan picked off a mockup:
 // "Id like all of it"). On top of fences and images, a reply is cut into:
@@ -228,7 +240,7 @@ function rawBlocks(md) {
             if (text.length) { out.push({ type: "text", md: text.join("\n") }); text = [] }
             let im
             IMAGE.lastIndex = 0
-            while ((im = IMAGE.exec(ln)) !== null) out.push({ type: "image", alt: im[1], url: im[2] })
+            while ((im = IMAGE.exec(ln)) !== null) out.push({ type: "image", alt: im[1], url: im[2] || im[3] || im[4] })
             continue
         }
         text.push(ln)
@@ -270,8 +282,12 @@ function inline(s, c) {
                      '; color:' + (files[t] ? c.link : c.codeFg) + '">&nbsp;' + esc(t) + "&nbsp;</span>"
         return files[t] ? fileLink(t, span) : hold(span)
     })
-    s = s.replace(IMAGE, (_, t, u) => link(u, "󰋩&nbsp;" + esc(t || "image")))
-    s = s.replace(/\[([^\]]+)\]\(([^)\s]+)(?:\s+"[^"]*")?\)/g, (_, t, u) => link(u, esc(t)))
+    // One to a file here opens it like any other file name. One to a file that
+    // is not there is no link: a click on it did nothing (2026-12-24).
+    const to = (u, label) => files[u] ? fileLink(u, label)
+        : isLocal(u) ? hold('<span style="color:' + c.dim + '">' + label + " (" + esc(u) + ")</span>") : link(u, label)
+    s = s.replace(IMAGE, (_, t, a, b, d) => to(a || b || d, "󰋩&nbsp;" + esc(t || "image")))
+    s = s.replace(LINK, (_, t, a, b, d) => to(a || b || d, esc(t)))
     // Longest first, so ~/a/b.txt is not taken as ~/a plus the rest.
     for (const tok of Object.keys(files).sort((a, b) => b.length - a.length)) {
         const q = tok.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
