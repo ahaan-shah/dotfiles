@@ -20,10 +20,10 @@
 #       BAR_AUTOHIDE     (off|on) — on: hidden until the pointer reaches its edge,
 #                        reserving no space (the dock's "Always hide")
 #       AI_ENABLED       (on|off)  — Settings -> AI; off disables EVE entirely
-#       AI_PROVIDER      (claude|codex|agy) — Settings -> AI -> Agent; who
+#       AI_PROVIDER      (claude|codex|agy|opencode) — Settings -> AI -> Agent; who
 #                        EVE runs on
-#       AI_PICK_CLAUDE, AI_PICK_CODEX, AI_PICK_AGY  (model:effort) — each one's
-#                        model, from what its CLI offers
+#       AI_PICK_CLAUDE, AI_PICK_CODEX, AI_PICK_AGY, AI_PICK_OPENCODE
+#                        (model:effort) — each one's model, from what its CLI offers
 #       AI_MODEL, AI_LEVEL  from before the providers: AI_MODEL is still the
 #                        fallback for AI_PICK_CLAUDE, AI_LEVEL is unused
 #       AI_KEEP_DAYS     (1..30) — Settings -> AI -> Keep chats for; EVE deletes a
@@ -68,7 +68,7 @@ CONF="${XDG_CONFIG_HOME:-$HOME/.config}/scripts/ui.conf"
 
 die() { echo "ui-prefs: $*" >&2; exit 1; }
 
-VALID_KEYS="UI_FONT ICON_THEME GTK_THEME PALETTE DEFAULT_BROWSER DEFAULT_TERMINAL DEFAULT_EDITOR DEFAULT_BROWSER_DESKTOP DEFAULT_PDF DOCK_AUTOHIDE DOCK_POSITION DOCK_ENABLED SWITCHER_SPECIAL BAR_POSITION BAR_HIDDEN BAR_STYLE BAR_AUTOHIDE SPACES_ENABLED AI_ENABLED AI_MODEL AI_PROVIDER AI_PICK_CLAUDE AI_PICK_CODEX AI_PICK_AGY AI_LEVEL AI_KEEP_DAYS AI_FONT NOTIF_DND NOTIF_SOUND NOTIF_SOUND_NAME NOTIF_AUTODISMISS NOTIF_DURATION"
+VALID_KEYS="UI_FONT ICON_THEME GTK_THEME PALETTE DEFAULT_BROWSER DEFAULT_TERMINAL DEFAULT_EDITOR DEFAULT_BROWSER_DESKTOP DEFAULT_PDF DOCK_AUTOHIDE DOCK_POSITION DOCK_ENABLED SWITCHER_SPECIAL BAR_POSITION BAR_HIDDEN BAR_STYLE BAR_AUTOHIDE SPACES_ENABLED AI_ENABLED AI_MODEL AI_PROVIDER AI_PICK_CLAUDE AI_PICK_CODEX AI_PICK_AGY AI_PICK_OPENCODE AI_LEVEL AI_KEEP_DAYS AI_FONT NOTIF_DND NOTIF_SOUND NOTIF_SOUND_NAME NOTIF_AUTODISMISS NOTIF_DURATION"
 
 # ── store ────────────────────────────────────────────────────────────────
 
@@ -663,7 +663,7 @@ case "$cmd" in
             AI_ENABLED=*) die "bad value for $key: $val" ;;
             AI_MODEL=sonnet|AI_MODEL=haiku|AI_MODEL=opus) ;;
             AI_MODEL=*) die "bad value for $key: $val" ;;
-            AI_PROVIDER=claude|AI_PROVIDER=codex|AI_PROVIDER=agy) ;;
+            AI_PROVIDER=claude|AI_PROVIDER=codex|AI_PROVIDER=agy|AI_PROVIDER=opencode) ;;
             AI_PROVIDER=*) die "bad value for $key: $val" ;;
             # "model:effort". Which there are is the provider's to say and
             # changes with its updates, so only the shape is checked here;

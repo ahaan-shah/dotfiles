@@ -87,13 +87,14 @@ QtObject {
     // Since 2026-12-22 only the fallback for aiPickClaude, for a ui.conf from
     // before the providers.
     property string aiModel: "sonnet"
-    // Who answers (Settings -> AI -> Agent, 2026-12-22): "claude", "codex"
-    // or "agy", and for each its own "model:effort", so going back to one
+    // Who answers (Settings -> AI -> Agent, 2026-12-22): "claude", "codex",
+    // "agy" or "opencode", and for each its own "model:effort", so going back to one
     // finds it as it was left. "" is that provider's own default.
     property string aiProvider: "claude"
     property string aiPickClaude: ""
     property string aiPickCodex: ""
     property string aiPickAgy: ""
+    property string aiPickOpencode: ""
     // What EVE may do (Settings -> AI -> EVE's capabilities, 2026-10-26):
     // "basic" is the chat it was, "advanced" adds jarvis/broker.py's tools.
     // Basic by default, so a machine with no ui.conf gets the narrower one.
@@ -228,6 +229,7 @@ QtObject {
             "AI_PICK_CLAUDE":   "aiPickClaude",
             "AI_PICK_CODEX":    "aiPickCodex",
             "AI_PICK_AGY":      "aiPickAgy",
+            "AI_PICK_OPENCODE": "aiPickOpencode",
             "AI_LEVEL":         "aiLevel",
             "AI_KEEP_DAYS":     "aiKeepDays",
             "AI_FONT":          "aiFont",

@@ -16,6 +16,8 @@
 //   reply    Claude's answer, Markdown, streaming in and then staying put
 //   approve  a command Claude wants to run, with No / Yes (manual mode)
 //   error    what went wrong, for a few seconds
+//   limit    out of usage: who answers instead (EveSwitch, 2026-12-23). The
+//            home card has the same board while the limit lasts
 // The planner's cards (pick, password, preview, search sources) went with it.
 //
 // Typography is the settings card's (Theme.font, fsRow/fsSub), not the bar's,
@@ -88,6 +90,10 @@ Item {
     readonly property point headDock: Qt.point(pad + headOrb / 2, headFull / 2)
     // What she is doing, or what went wrong, is said beside her name.
     readonly property bool oneLine: kind === "status" || kind === "error"
+    // Out of usage, on this card: said beside her name too, in the same words
+    // on the card a message was refused on and on the home card after it.
+    readonly property var limit: kind === "limit" ? r.limit
+        : kind === "home" && JarvisState.blocked ? JarvisState.limitOf(JarvisState.provider) : null
     Item {
         id: head
         readonly property real cy: 27 + (card.headDock.y - 27) * card.headT
@@ -119,7 +125,7 @@ Item {
                 const q = card.r && card.r.query ? card.r.query.replace(/\s+/g, " ").trim() : ""
                 return card.kind === "reply" && t !== "" && q.indexOf(t.replace(/…$/, "")) === 0 ? "" : t
             }
-            text: card.oneLine ? (card.r && card.r.msg ? card.r.msg : "") : title
+            text: card.limit ? JarvisState.limitText(card.limit) : card.oneLine ? (card.r && card.r.msg ? card.r.msg : "") : title
             textFormat: Text.PlainText
             wrapMode: card.kind === "error" ? Text.Wrap : Text.NoWrap
             maximumLineCount: card.kind === "error" ? 3 : 1
@@ -127,7 +133,7 @@ Item {
             font.family: Theme.eveFont; font.pixelSize: Theme.fsRow - 1
             // The status is quieter than a result: it is what she is doing,
             // not what she found.
-            color: card.kind === "error" ? Theme.danger : card.kind === "status" ? Theme.dim : Theme.alpha(Theme.text, 0.7)
+            color: card.kind === "error" || card.limit ? Theme.danger : card.kind === "status" ? Theme.dim : Theme.alpha(Theme.text, 0.7)
         }
         Rectangle {
             id: modelChip
@@ -408,8 +414,22 @@ Item {
         Rectangle { id: homeLine; x: card.pad; y: 43; width: parent.width - card.pad * 2; height: 1; color: Theme.hairline }
 
         // Centred between the header's line and the box.
+        // Out of usage: the board in place of her greeting. She waits beside
+        // her name (Bar.qml's dockT), and floats back here when one is picked.
+        EveSwitch {
+            id: homeSwitch
+            x: card.pad; width: parent.width - card.pad * 2
+            y: homeCol.under + (JarvisState.homeHeight - card.pad - 38 - homeCol.under - height) / 2
+            visible: opacity > 0.01
+            opacity: JarvisState.blocked ? 1 : 0
+            Behavior on opacity { NumberAnimation { duration: 180 } }
+            live: home.visible && JarvisState.prompting && JarvisState.blocked
+        }
         Column {
             id: homeCol
+            // After the board has gone, not across it.
+            opacity: homeSwitch.opacity > 0.05 ? 0 : 1
+            Behavior on opacity { NumberAnimation { duration: 200 } }
             anchors.horizontalCenter: parent.horizontalCenter
             readonly property real under: homeLine.y + 1
             y: under + (JarvisState.homeHeight - card.pad - 38 - under - height) / 2
@@ -531,7 +551,8 @@ Item {
         // and back (it was a › before it, which the YOU label replaced).
         Item {
             id: asked
-            readonly property bool hasQuery: card.kind === "reply" && (!!card.r.query || !!(card.r.attached && card.r.attached.length))
+            // On a refused one it is what a pick sends again.
+            readonly property bool hasQuery: (card.kind === "reply" || card.kind === "limit") && (!!card.r.query || !!(card.r.attached && card.r.attached.length))
             readonly property bool canCopy: card.kind === "reply" && !card.r.streaming && !!card.r.body
             readonly property bool multi: canCopy && JarvisState.replies.length > 1
             property bool open: false
@@ -816,6 +837,13 @@ Item {
                     onClicked: JarvisState.continueOnWeb(card.r.web)
                 }
             }
+        }
+
+        // ── out of usage: who answers instead ───────────────────────────
+        EveSwitch {
+            visible: card.kind === "limit"
+            width: parent.width
+            live: card.kind === "limit" && JarvisState.current === card.r && !JarvisState.prompting && !JarvisState.hidden
         }
 
         // ── manual mode: a command, yes or no ───────────────────────────

@@ -74,7 +74,9 @@ else
     summary="Transcribed"
 fi
 
+# voice-typing.sh's name, not "voxtype": that is also an installed app's (Voxtype
+# Meetings), and a space keeps quiet about apps that are not its own.
 command -v notify-send >/dev/null 2>&1 &&
-    notify-send -a voxtype "$summary" "$body" >/dev/null 2>&1
+    notify-send -a "Voice typing" "$summary" "$body" >/dev/null 2>&1
 
 exit 0

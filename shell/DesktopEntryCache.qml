@@ -67,6 +67,22 @@ QtObject {
         return !!a && !!b && a !== b
     }
 
+    // The app that goes by this name, id or class exactly, or null. For what a
+    // notification calls its sender: _lookup()'s guesses are for windows, which
+    // all belong to some app, and "notify-send" belongs to none.
+    function entryNamed(name) {
+        const k = String(name || "").toLowerCase().replace(/\.desktop$/, "")
+        return k === "" ? null : root._entryByWmClass[k] || root._entryByName[k] || null
+    }
+    // The web apps installed for a site: [entry], by the address in --app=.
+    function webAppsAt(host) {
+        const bare = h => String(h || "").toLowerCase().replace(/^www\./, "")
+        return Object.values(root._entryByName).filter(e => {
+            const m = /--app=["']?https?:\/\/([^\/:?#"'\s]+)/i.exec(e.exec)
+            return m !== null && bare(m[1]) === bare(host)
+        })
+    }
+
     // The lookup policy, shared by both index pairs so they can never disagree
     // about which .desktop file a class belongs to.
     function _lookup(byWm, byName, wmClass) {

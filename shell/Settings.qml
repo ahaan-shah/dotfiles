@@ -407,7 +407,7 @@ QtObject {
             title: "AI", icon: "󰧑",
             rows: [
                 { id: "enabled", icon: "󰚩", title: "Enable EVE",         kind: "toggle" },
-                { id: "agent",   icon: "󰙴", title: "Agent",              kind: "menu", sub: "which model EVE runs on: Claude, ChatGPT, Gemini" },
+                { id: "agent",   icon: "󰙴", title: "Agent",              kind: "menu", sub: "which model EVE runs on: Claude, ChatGPT, Gemini, OpenCode" },
                 // 2026-12-19, with the card's redesign: Ahaan picks the face
                 // her replies are read in. System font = the shell's own.
                 { id: "font",    icon: "󰛖", title: "Font",               kind: "menu", sub: "what her replies are set in" },
@@ -432,6 +432,7 @@ QtObject {
         "setup/ai/agent/claude": { title: "Claude",   icon: "󰚩", rows: [] },
         "setup/ai/agent/codex":  { title: "ChatGPT",  icon: "󰚩", rows: [] },
         "setup/ai/agent/agy":    { title: "Gemini",   icon: "󰚩", rows: [] },
+        "setup/ai/agent/opencode": { title: "OpenCode", icon: "󰚩", rows: [] },
 
         "security": {
             title: "Security", icon: "󰒃",
@@ -1050,7 +1051,9 @@ QtObject {
             return c.why === "not installed" ? [{ id: "none", icon: "󰅖", title: "Its command is not installed", kind: "info" }]
                                              : [{ id: "signin", icon: "󰍂", title: "Sign in to " + JarvisState.providerName(p), kind: "action" }]
         const now = root._aiNow(p).model, used = root._aiUsed(p)
-        return c.models.map(m => ({ id: m.id, icon: "", logo: root._aiLogo(p), title: m.name, kind: "choice", value: m.id,
+        // note: what its maker does with a chat, where that is not nothing
+        // (providers.py, Opencode).
+        return c.models.map(m => ({ id: m.id, icon: "", logo: root._aiLogo(p), title: m.name, kind: "choice", value: m.id, trail: m.note || "",
                                     active: used && m.id === now }))
     }
     function _aiModel(p, id) {
@@ -1081,7 +1084,7 @@ QtObject {
         const d = root._aiDraft
         if (d && d.agent !== p && _aiSave.running) root._aiWrite()
         root._aiDraft = { agent: p, model: model, effort: effort, use: use || !!(d && d.agent === p && d.use) }
-        UiConfig[({ claude: "aiPickClaude", codex: "aiPickCodex", agy: "aiPickAgy" })[p]] = model + (effort ? ":" + effort : "")
+        UiConfig[({ claude: "aiPickClaude", codex: "aiPickCodex", agy: "aiPickAgy", opencode: "aiPickOpencode" })[p]] = model + (effort ? ":" + effort : "")
         if (use) UiConfig.aiProvider = p
         _aiSave.restart()
         _aiSettle.restart()

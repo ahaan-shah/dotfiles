@@ -1,9 +1,10 @@
 """sandbox.py — the room a model's CLI runs in (2026-12-22).
 
-EVE can be Claude, ChatGPT (codex) or Gemini (agy). Each of those CLIs comes
+EVE can be Claude, ChatGPT (codex), Gemini (agy) or OpenCode. Each CLI comes
 with hands of its own: a shell, a file reader, plugins. Claude's can be turned
 off by flag, most of codex's too, agy's cannot (`agy acp` read /etc/hostname
-without asking when it was tried). Trusting three vendors' switches to protect
+without asking when it was tried), and OpenCode's free models answer only with
+its tools on (providers.Opencode). Trusting four vendors' switches to protect
 Ahaan's files, and to still mean the same after the next update, is not a
 design. So the CLI is started where the files do not exist:
 
@@ -30,6 +31,7 @@ IN = "/home/eve"                    # home, inside
 ROOM = IN + "/EVE"                  # the working directory: always empty
 SOCK = "/run/eve/broker.sock"
 RELAY = "/run/eve/relay.py"
+RULES = "/run/eve/rules.md"         # who she is, for a CLI that takes that as a file
 
 
 class NoBox(Exception):
@@ -50,6 +52,18 @@ def _own(*parts, file=None):
     if file is not None and not p.exists():
         p.write_text(file)
         p.chmod(0o600)
+    return str(p)
+
+
+def _rules(role, text):
+    """The instructions of one role as a file of EVE's own. The same for every
+    chat, so it is written only when they change."""
+    p = Path(_own("rules", role + ".md", file=""))
+    if p.read_text() != text:
+        tmp = p.with_suffix(f".{os.getpid()}")
+        tmp.write_text(text)
+        tmp.chmod(0o600)
+        tmp.replace(p)
     return str(p)
 
 
@@ -92,6 +106,11 @@ def _login(provider):
         # the keyring can read every password in it. So EVE has a sign-in of
         # her own (Settings -> AI -> Provider -> Gemini), kept in this folder.
         return ["--bind", _own("agy"), IN + "/.gemini"]
+    if provider == "opencode":
+        # A folder of EVE's own as well: his is one database with every
+        # session he has had in it. The free models need no login; one made
+        # from Settings would be kept here.
+        return ["--bind", _own("opencode"), IN + "/.local/share/opencode"]
     raise NoBox(f"unknown provider {provider}")
 
 
@@ -101,6 +120,7 @@ ENV = {
                "MCP_TOOL_TIMEOUT": str(35 * 60 * 1000), "MAX_MCP_OUTPUT_TOKENS": "40000"},
     "codex": {"CODEX_SQLITE_HOME": IN + "/.sqlite"},
     "agy": {},
+    "opencode": {"OPENCODE_DISABLE_AUTOUPDATE": "1"},
 }
 
 
@@ -134,8 +154,9 @@ def shell(command, files=()):
                 "--setenv", "LANG", "C.UTF-8", "--setenv", "TERM", "dumb", "/usr/bin/bash", "-c", command]
 
 
-def box(provider, args, sock=None, tty=False):
-    """The full argv that runs `<provider's CLI> args…` in its room."""
+def box(provider, args, sock=None, tty=False, env=None, rules=None):
+    """The full argv that runs `<provider's CLI> args…` in its room. rules:
+    (role, text), instructions it reads from RULES."""
     bwrap, exe = shutil.which("bwrap"), cli(provider)
     if not bwrap:
         raise NoBox("bubblewrap is not installed, and EVE does not run without her sandbox (pacman -S bubblewrap)")
@@ -159,9 +180,11 @@ def box(provider, args, sock=None, tty=False):
     a += ["--dir", ROOM, "--chdir", ROOM]
     if sock:
         a += ["--bind", str(sock), SOCK, "--ro-bind", str(HERE / "relay.py"), RELAY]
+    if rules:
+        a += ["--ro-bind", _rules(*rules), RULES]
     a.append("--clearenv")
     env = {"HOME": IN, "USER": "eve", "PATH": f"{IN}/bin:/usr/bin", "LANG": "C.UTF-8",
-           "TERM": os.environ.get("TERM", "dumb") if tty else "dumb", **ENV.get(provider, {})}
+           "TERM": os.environ.get("TERM", "dumb") if tty else "dumb", **ENV.get(provider, {}), **(env or {})}
     for k, v in env.items():
         a += ["--setenv", k, v]
     return a + [f"{IN}/bin/{provider}", *args]

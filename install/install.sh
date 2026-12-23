@@ -1374,8 +1374,8 @@ phase_tools() {
     fi
 
     # Google's Antigravity CLI: what EVE runs when her agent is Gemini. In no Arch
-    # package, and on no list until 2026-12-22. ChatGPT's (openai-codex) is in
-    # 40-apps.txt; both are extras because EVE's default is Claude. Google's own
+    # package, and on no list until 2026-12-22. ChatGPT's (openai-codex)
+    # and OpenCode (opencode) are in 40-apps.txt; extras, because EVE's default is Claude. Google's own
     # script, read that day: no sudo, sha512 checked, puts agy in ~/.local/bin.
     # Not signed in here: that is Settings, AI, Agent, Gemini.
     if is_excluded agy; then

@@ -94,6 +94,7 @@ llama-cpp
 man-pages
 obsidian-icon-theme
 openai-codex
+opencode                  # EVE's free models, for when Claude is out of usage
 r
 steam                     # multilib; phase_packages enables that repo first
 syntax-highlighting

@@ -122,7 +122,7 @@ on the list asks again.
 |---|---|---|
 | AUR packages | `50-aur.txt` | No Zen: links open in chromium. No Bibata: the fallback cursor. No voxtype: voice typing's bind does nothing |
 | Web apps | The `chromium --app=` launchers and their icons | Nothing else changes; Settings can still add one |
-| Extras | `40-apps.txt`, `virtual-machines` (all of `60-virt.txt`), `70-flatpak.txt`, `kaggle`, TinyTeX, herdr, `agy` | No `openai-codex` or `agy`: EVE has no ChatGPT or no Gemini. No `man-db`: no man pages or EVE's `docs` tool. No `steam`: no 32-bit drivers either. No `flatpak` or `uv`: what needs them warns and is skipped |
+| Extras | `40-apps.txt`, `virtual-machines` (all of `60-virt.txt`), `70-flatpak.txt`, `kaggle`, TinyTeX, herdr, `agy` | No `openai-codex`, `agy` or `opencode`: EVE has no ChatGPT, no Gemini or no free models. No `man-db`: no man pages or EVE's `docs` tool. No `steam`: no 32-bit drivers either. No `flatpak` or `uv`: what needs them warns and is skipped |
 
 Answers are kept in `~/.local/state/hyprahaan/install-choices`, which tells `verify` that
 a package left out is not a missing one. They are also the defaults on the next run: what

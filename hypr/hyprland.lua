@@ -1710,7 +1710,9 @@ hl.window_rule({
 -- Chatgpt
 hl.window_rule({
     name   = "chatgpt-float",
-    match  = { class = "^(chrome-chat.openai.com__-Default)$" },
+    -- The class is the address the launcher opens. chat.openai.com only forwards
+    -- to chatgpt.com now; matched as well, for a window opened by the old one.
+    match  = { class = "^(chrome-(chatgpt|chat.openai).com__-Default)$" },
     size   = {"(monitor_w*0.632)", "(monitor_h*0.679)"},
     center = true,
 })

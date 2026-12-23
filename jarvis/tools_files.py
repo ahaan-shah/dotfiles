@@ -31,7 +31,7 @@ from broker import B, I, Image, Refused, S, Seen, ask, gate, short, tool
 # Characters in one part. Claude's limit is set to 40k tokens a result
 # (sandbox.ENV); codex cuts a result in the middle well before that
 # ("truncated in tool output" at 78k characters, measured 2026-12-22).
-PART = {"claude": 60_000, "agy": 60_000, "codex": 30_000}
+PART = {"claude": 60_000, "agy": 60_000, "opencode": 60_000, "codex": 30_000}
 STUDY = 120_000                 # a helper reads one of these at a time
 STUDY_MOST = 160                # of them in one go: about 4,000 pages
 SHOW_MOST = 8                   # pages as pictures per call

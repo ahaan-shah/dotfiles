@@ -21,7 +21,8 @@ personal details from the models behind her. How the pieces sit:
     the bar (shell/Jarvis*.qml)      only a face: JSON lines in and out
       chat.py                        this: one process per open conversation
         convo.py                     what this conversation knows and may do
-        providers.py                 Claude, ChatGPT or Gemini, one interface
+        providers.py                 Claude, ChatGPT, Gemini or OpenCode,
+                                     one interface
           sandbox.py                 the room their CLI runs in, empty
             relay.py                 the wire out of the room
         broker.py                    the other end of it: every tool call
@@ -47,6 +48,9 @@ stdout is one JSON object per line:
   {"ev":"result","kind":"reply","body":"…","session":"…","title":"…",
    "files":{"~/projects/x.html":{"path":"/home/…/x.html","dir":false}},
    "sealed":false,"web":"","mood":"proud"}       mood: one of MOODS, or ""
+  {"ev":"result","kind":"limit","provider":"claude","name":"Session limit",
+   "resets":1794348600,"model":""}               it ran out: the card offers
+                                                 the others (JarvisState)
   {"ev":"done"}
 """
 import json
@@ -108,11 +112,16 @@ def prompt(provider):
     version before it was three times as long, told her the shape of every
     reply, and was paid for in every chat. The shapes are what
     shell/EveMarkdown.js blocks() draws: change one and the other must follow."""
-    brain = {"claude": "Claude, by Anthropic", "codex": "a GPT model, by OpenAI", "agy": "Gemini, by Google"}[provider]
-    web = {"claude": "WebSearch and WebFetch", "codex": "the `web` tool", "agy": "your own web search"}[provider]
+    brain = {"claude": "Claude, by Anthropic", "codex": "a GPT model, by OpenAI", "agy": "Gemini, by Google",
+             "opencode": "an open model, through OpenCode"}[provider]
+    web = {"claude": "WebSearch and WebFetch", "codex": "the `web` tool", "agy": "your own web search",
+           "opencode": "websearch and webfetch"}[provider]
     # codex reaches MCP tools only from inside its exec tool, and once told him
     # "I can't run bash from this chat" with bash one call away (2026-12-22).
-    how = " (mcp__eve__read and so on, from your exec tool)" if provider == "codex" else ""
+    # opencode's own read and shell stay in its list (providers.Opencode), and
+    # every use of one is a refusal and a round trip.
+    how = {"codex": " (mcp__eve__read and so on, from your exec tool)",
+           "opencode": " (eve_read, eve_bash and so on; never the plain read, shell, edit or execute)"}.get(provider, "")
     # Said outright that she IS EVE: "you are answering through EVE" had her
     # say "I'm EVE's assistant" (2026-11-02).
     return f"""You are EVE, {WHO}'s assistant on their Arch + Hyprland desktop, running on {brain}. {WHO} talks to you in a small card on the \
@@ -191,6 +200,11 @@ def forget(sid):
         if re.fullmatch(r"[0-9a-fA-F-]{20,}", nid) and (sandbox.DATA / sub).is_dir():
             for f in list((sandbox.DATA / sub).rglob(f"*{nid}*")):
                 shutil.rmtree(f, ignore_errors=True) if f.is_dir() else f.unlink(missing_ok=True)
+    # opencode's are rows in its database, so it is asked to delete them. On
+    # its own: that takes 2.5 s, and this runs while the list is being drawn.
+    if re.fullmatch(r"ses_[0-9A-Za-z]{10,60}", str(native.get("opencode") or "")):
+        subprocess.Popen([sys.executable, SELF, "drop", native["opencode"]], start_new_session=True,
+                         stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     shutil.rmtree(convo.OLD_TAINT / sid, ignore_errors=True)
     shutil.rmtree(convo.folder(sid), ignore_errors=True)
 
@@ -216,7 +230,8 @@ def title_of(text):
 
 # ── the usage limit, said plainly (2026-11-11) ──────────────────────────
 # Ahaan: show it like the "Interrupted" line, "session limit reached,
-# resets in xhrs ymins". The CLI's own
+# resets in xhrs ymins". The words are JarvisState.limitText's since
+# 2026-12-23, because the card stays up and counts down. The CLI's own
 # words are "You've hit your session limit · resets 3pm", and that reached
 # the card as "Claude didn't answer: You've hit your …". The numbers come
 # from stream-json's rate_limit_event instead of that text — captured on
@@ -225,26 +240,25 @@ def title_of(text):
 # status "rejected" when the turn is refused. The driver keeps the last one
 # (providers.py), and gives codex's own numbers the same names.
 LIMIT_NAMES = {"five_hour": "Session limit", "seven_day": "Weekly limit",
-               "seven_day_opus": "Weekly Opus limit", "seven_day_sonnet": "Weekly Sonnet limit"}
+               "seven_day_opus": "Weekly Opus limit", "seven_day_sonnet": "Weekly Sonnet limit", "free": "Free limit"}
+# For the ones that say it only in words: agy's are "Model quota reached" and
+# "5-hour usage limit reached", or Google's RESOURCE_EXHAUSTED underneath.
+LIMIT_WORDS = re.compile(r"hit your .*limit|usage limit|limit reached|quota (?:reached|exceeded)|out of (?:quota|credits)|"
+                         r"exceeded your .*quota|exhausted your|resource_exhausted|rate.?limit|too many requests", re.I)
 
 
-def limit_msg(info, why=""):
-    """-> "Session limit reached, resets in 2h 14m", or "" when
-    this failure is not the usage limit."""
-    hit = (info or {}).get("status") == "rejected"
-    if not hit and not re.search(r"hit your .*limit|usage limit|limit reached", str(why), re.I):
-        return ""
-    name = LIMIT_NAMES.get((info or {}).get("rateLimitType"), "Usage limit")
-    at = (info or {}).get("resetsAt")
-    if not hit or not isinstance(at, (int, float)) or at <= time.time():
-        return f"{name} reached"
-    # Whole minutes, rounded UP: truncating made 3d 4h read "3d 3h" a
-    # second later, and "resets in 0m" for the last minute.
-    mins = -(-int(at - time.time()) // 60)
-    h, m = mins // 60, mins % 60
-    # His wording, chosen over a version that added the clock time.
-    span = f"{h // 24}d {h % 24}h" if h >= 24 else f"{h}h {m}m" if h else f"{m}m"
-    return f"{name} reached, resets in {span}"
+def limit_of(info, why, model):
+    """-> {"name", "resets" (epoch seconds, 0 when it is not known), "model"},
+    or None when this failure is not the usage limit. model: the one it is
+    for, "" when it stops all of them."""
+    info = info or {}
+    hit = info.get("status") == "rejected"
+    if not hit and not LIMIT_WORDS.search(str(why)):
+        return None
+    kind, at = info.get("rateLimitType"), info.get("resetsAt")
+    return {"name": LIMIT_NAMES.get(kind, "Usage limit"),
+            "resets": int(at) if hit and isinstance(at, (int, float)) and at > time.time() else 0,
+            "model": model if kind in ("seven_day_opus", "seven_day_sonnet") else ""}
 
 
 # The last line of a sealed reply, `WEB: <request>` (PROMPT): taken off the
@@ -489,8 +503,11 @@ class Talk:
     def error(self, why, limit=None):
         name = providers.NAMES[self.provider]
         why = " ".join(str(why or "it stopped").split())
-        msg = limit_msg(limit, why)
-        if not msg and re.search(r"(?i)not logged in|/login|sign.?in|authenticat|unauthori[sz]ed|\b401\b|credential", why):
+        lim = limit_of(limit, why, self.model)
+        if lim:
+            return emit(ev="result", kind="limit", provider=self.provider, **lim)
+        msg = ""
+        if re.search(r"(?i)not logged in|/login|sign.?in|authenticat|unauthori[sz]ed|\b401\b|credential", why):
             msg = f"{name} needs signing in: Settings, AI, Agent, {name}"
         emit(ev="result", kind="error", msg=msg or f"{name} didn't answer: {why[:200]}")
 
@@ -568,7 +585,7 @@ def models(only=None):
     good list, unless the answer is that it needs signing in."""
     names = [only] if only in providers.DRIVERS else list(providers.DRIVERS)
     from concurrent.futures import ThreadPoolExecutor
-    with ThreadPoolExecutor(3) as ex:
+    with ThreadPoolExecutor(len(names)) as ex:
         new = dict(zip(names, ex.map(providers.catalogue, names)))
     old = cached()
     for k, v in new.items():
@@ -590,7 +607,8 @@ def signin(provider, here=False):
     """A terminal with the provider's own sign-in. Claude and codex are his
     ordinary logins, the same as in any terminal. agy's is EVE's own, inside
     her box: the ordinary one is in the system keyring, and a box that can
-    reach the keyring can read every password in it."""
+    reach the keyring can read every password in it. opencode's is hers too;
+    its free models need none."""
     if provider not in providers.DRIVERS:
         return 2
     if not here:
@@ -598,7 +616,8 @@ def signin(provider, here=False):
         act.exec_cmd(shlex.join(["kitty", "--title", "eve-sign-in", "-e", "python3", SELF, "signin-here", provider]))
         return 0
     argv = {"claude": [sandbox.cli("claude") or "claude", "auth", "login"], "codex": [sandbox.cli("codex") or "codex", "login"],
-            "agy": None}[provider] or sandbox.box("agy", ["login"], tty=True)
+            "agy": None, "opencode": None}[provider] or \
+        sandbox.box(provider, ["login"] if provider == "agy" else ["auth", "login"], tty=True)
     print(f"Signing EVE in to {providers.NAMES[provider]}. If a browser does not open, open the link below yourself.\n", flush=True)
     code = subprocess.run(argv).returncode
     print("\n" + ("Done." if code == 0 else "That did not finish.") + " Press Enter to close.", flush=True)
@@ -792,6 +811,8 @@ def main(argv):
         return history(argv[1])
     if len(argv) == 2 and argv[0] in ("signin", "signin-here"):
         return signin(argv[1], argv[0] == "signin-here")
+    if len(argv) > 1 and argv[0] == "drop":     # forget()'s other half
+        return providers.drop(argv[1:])
     if argv[:1] == ["hide"]:
         return hide()
     if len(argv) == 2 and argv[0] in ("open", "reveal"):

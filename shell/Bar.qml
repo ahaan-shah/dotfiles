@@ -2500,10 +2500,12 @@ Scope {
         // — the island drops with its text beside a dot for 2.5 s, as a due
         // reminder does with its bell (2026-10-26; it was a 2 s card in a
         // popup stack at the top left). Do Not Disturb skips the announcement,
-        // never the keeping: NotifState.announce checks it.
+        // never the keeping: NotifState.announce checks it. In a space, so
+        // does an app that is not the space's (SpacesState.hushes).
         onNotification: (notif) => {
             notif.tracked = true;
             root.stampNotif(notif);
+            if (SpacesState.hushes(notif)) return;
             NotifState.announce(notif.summary || notif.appName, notif.body);
             // Played whether or not the island was free to announce it: a
             // skipped drop is still an arrival. chime() checks DND and the
@@ -4332,8 +4334,10 @@ Scope {
                 // her name (1). It keeps the last card's while the island
                 // closes, so she leaves from where she was, and it only glides
                 // while she is out: sending from the home card is the trip.
+                // Out of usage, the home card's middle is the board's
+                // (EveSwitch), and picking another one brings her back to it.
                 property bool eveHome: false
-                property real dockT: eveHome ? 0 : 1
+                property real dockT: eveHome && !JarvisState.blocked ? 0 : 1
                 Behavior on dockT { enabled: centerIsland.fly > 0.001; NumberAnimation { duration: 420; easing.type: Easing.InOutCubic } }
                 // "Max expand till the calendar dropdown": the dropdown is the
                 // calendar's own island now, so a card grows as far as the
@@ -5812,7 +5816,14 @@ Scope {
         readonly property bool wantsKeys: visible && !!jc
         // A streaming reply that finishes keeps wantsKeys true throughout, so
         // nothing else would move the cursor from jcKeys into the box.
-        onReplyingChanged: if (replying) takeKeys()
+        // And back again: sent from the box, the next card's keys are jcKeys'.
+        // Until 2026-12-23 this only ran one way. The thinking card follows the
+        // home card without wantsKeys going false in between, so the box, gone
+        // from the screen, kept the keys: Left / Right / Enter on a yes/no did
+        // nothing (Ahaan: "it didnt work rn"; nested, no answer in 12 s).
+        onReplyingChanged: takeKeys()
+        // A card that waits for a key takes them whenever it comes up.
+        onJcChanged: if (jc && (jc.kind === "approve" || jc.kind === "limit")) takeKeys()
         // `grab`: a short Exclusive pulse that TAKES the keyboard, then back
         // to OnDemand for the reason above. OnDemand alone only gets focus
         // when the surface maps or is clicked, and since 2026-11-02 this
@@ -5902,6 +5913,13 @@ Scope {
                     else if (event.key === Qt.Key_Escape) JarvisState.deny()
                     else return
                 }
+                // Out of usage (EveSwitch): Up / Down move the cable, Enter
+                // switches and sends the message again. Esc, below, puts the
+                // card behind the orb with the message still in it.
+                else if (c && c.kind === "limit" && (event.key === Qt.Key_Up || event.key === Qt.Key_Down))
+                    JarvisState.switchStep(event.key === Qt.Key_Up ? -1 : 1)
+                else if (c && c.kind === "limit" && (event.key === Qt.Key_Return || event.key === Qt.Key_Enter))
+                    JarvisState.switchGo(JarvisState.switchAt)
                 // The thinking words / a streaming reply: Esc folds it to the
                 // orb and the run goes on; the reply drops down by itself.
                 else if (event.key === Qt.Key_Escape) JarvisState.dismiss()
@@ -5994,6 +6012,7 @@ Scope {
                 selectionColor: Theme.alpha(Theme.accent, 0.45)
                 onAccepted: {
                     if (JarvisState.prompting && JarvisState.listOpen) { JarvisState.pick(JarvisState.listSel); return }
+                    if (switching) { JarvisState.switchGo(JarvisState.switchAt); return }
                     if (JarvisState.prompting) { jarvisCatch.send(); return }
                     const t = text
                     text = ""
@@ -6006,14 +6025,21 @@ Scope {
                     else if (JarvisState.prompting) JarvisState.cancel()
                     else JarvisState.dismiss()
                 }
+                // The home card with the board on it, and nothing typed: Up,
+                // Down and Enter are the board's. The chats are still a click
+                // on their word away.
+                readonly property bool switching: JarvisState.prompting && JarvisState.blocked && !JarvisState.listOpen
+                                                  && text === "" && !JarvisState.attachments.length
                 // The home card's chats: Down opens the list and walks it, Up
                 // past the top closes it.
                 Keys.onDownPressed: event => {
                     if (!JarvisState.prompting) { event.accepted = false; return }
+                    if (switching) { JarvisState.switchStep(1); return }
                     if (!JarvisState.listOpen) JarvisState.openList()
                     else JarvisState.listSel = Math.min(JarvisState.listRows - 1, JarvisState.listSel + 1)
                 }
                 Keys.onUpPressed: event => {
+                    if (switching) { JarvisState.switchStep(-1); return }
                     if (!JarvisState.listOpen) { event.accepted = false; return }
                     if (JarvisState.listSel === 0) JarvisState.listOpen = false
                     else JarvisState.listSel--
@@ -6062,7 +6088,7 @@ Scope {
                 anchors.verticalCenter: parent.verticalCenter
                 spacing: 12
                 Text {
-                    text: (JarvisState.listOpen ? "↑" : "↓") + " chats"
+                    text: (JarvisState.listOpen ? "↑ " : jcReply.switching ? "" : "↓ ") + "chats"
                     font.family: Theme.font; font.pixelSize: Theme.fsSub
                     color: jcChatsHov.hovered ? Theme.text : Theme.dimmer
                     HoverHandler { id: jcChatsHov; cursorShape: Qt.PointingHandCursor }

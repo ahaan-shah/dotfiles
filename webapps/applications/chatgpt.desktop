@@ -1,8 +1,8 @@
 [Desktop Entry]
 Name=ChatGPT
-Exec=chromium --app=https://chat.openai.com
+Exec=chromium --app=https://chatgpt.com
 Icon=/home/USER/.local/share/icons/webapps/openai.svg
-StartupWMClass=chrome-chat.openai.com__-Default
+StartupWMClass=chrome-chatgpt.com__-Default
 Type=Application
 Categories=Utility;
 Keywords=gpt;ai;

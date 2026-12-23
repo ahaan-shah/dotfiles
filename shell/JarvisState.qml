@@ -149,7 +149,7 @@ Singleton {
     }
     readonly property bool expanded: card !== null
     // Her face while the home card is up: listening, or the greeting's feeling.
-    readonly property string homeMood: voice && voxState === "recording" ? "ask" : (previewMood || hintMood)
+    readonly property string homeMood: voice && voxState === "recording" ? "ask" : (previewMood || (blocked ? "sorry" : hintMood))
     // A finished reply stays until a click elsewhere, like a panel (Ahaan,
     // 2026-10-20); so does a command to approve, whose keys need the catcher.
     // A reply still streaming took no keyboard until 2026-11-03 (below).
@@ -162,13 +162,14 @@ Singleton {
     // while busy), the run goes on, and the reply drops down by itself
     // (_show unhides).
     readonly property bool interactive: expanded && card !== null &&
-        (card.kind === "home" || card.kind === "approve" || card.kind === "reply" || card.kind === "status")
+        (card.kind === "home" || card.kind === "approve" || card.kind === "reply" || card.kind === "status" || card.kind === "limit")
     readonly property string mood: {
         if (approvals.length) return "ask"
         if (busy) return "think"
         if (previewMood !== "") return previewMood
         if (!current) return "idle"
         if (current.kind === "error") return "error"
+        if (current.kind === "limit") return "sorry"
         // How she felt about this reply: chat.py's `mood`, a key of
         // JarvisOrb's `feelings`. None given is the plain happy hop.
         return current.mood || "happy"
@@ -189,19 +190,19 @@ Singleton {
     // effort, default }] }, … }. No model name is written down here. Asked at
     // startup, and again when the panel or Settings opens if the last answer is
     // over 10 min old, so a CLI update shows up without a relaunch.
-    readonly property var providerIds: ["claude", "codex", "agy"]
+    readonly property var providerIds: ["claude", "codex", "agy", "opencode"]
     property var providers: ({})
     readonly property string provider: providerIds.indexOf(UiConfig.aiProvider) >= 0 ? UiConfig.aiProvider : "claude"
     readonly property var chosen: choiceOf(provider)
     readonly property string model: chosen.model
     readonly property string effort: chosen.effort
-    function providerName(p) { return providers[p] ? providers[p].name : ({ claude: "Claude", codex: "ChatGPT", agy: "Gemini" })[p] }
+    function providerName(p) { return providers[p] ? providers[p].name : ({ claude: "Claude", codex: "ChatGPT", agy: "Gemini", opencode: "OpenCode" })[p] }
     // -> { model, effort, name }, the same fallbacks as chat.py's pick(): a
     // model or an effort that is gone becomes that provider's default, effort too:
     // "max" was chosen for the model that left.
     function choiceOf(p) {
         const raw = p === "claude" ? (UiConfig.aiPickClaude || UiConfig.aiModel + ":medium")
-                  : p === "codex" ? UiConfig.aiPickCodex : UiConfig.aiPickAgy
+                  : p === "codex" ? UiConfig.aiPickCodex : p === "opencode" ? UiConfig.aiPickOpencode : UiConfig.aiPickAgy
         const have = providers[p] && providers[p].models ? providers[p].models : []
         const cut = raw.indexOf(":")
         const id = cut < 0 ? raw : raw.slice(0, cut), want = cut < 0 ? "" : raw.slice(cut + 1)
@@ -226,6 +227,89 @@ Singleton {
         }
         stderr: StdioCollector {}
     }
+    // ── out of usage: who answers instead (2026-12-23) ─────────────────
+    // Ahaan: "when any provider hits limit it shows that with a link line to
+    // opencode with the others as cards below it ... and i can select the one
+    // and it switches to that". EveSwitch.qml draws it, in two places: the card
+    // a refused message ends on (kind "limit"), where picking also sends that
+    // message again, and the home card for as long as the limit lasts.
+    //
+    // A limit is what chat.py last heard: { name, until (ms, 0 unknown), at,
+    // model ("" for all of them) }. In memory only. After a relaunch the next
+    // message finds out again, and a refusal costs nothing.
+    property var limits: ({})
+    property double now: Date.now()
+    function limitOf(p) {
+        const l = limits[p]
+        if (!l || (l.model !== "" && l.model !== choiceOf(p).model)) return null
+        // With no time given, half an hour, then it is worth another try.
+        return now < (l.until || l.at + 1800000) ? l : null
+    }
+    // "Session limit reached, resets in 2h 14m": his wording (2026-11-11),
+    // chosen over one with the clock time. Whole minutes, rounded UP:
+    // truncating made 3d 4h read "3d 3h" a second later, and the last minute
+    // "resets in 0m".
+    function limitText(l) {
+        if (!l) return ""
+        if (!l.until || l.until <= now) return l.name + " reached"
+        const mins = Math.ceil((l.until - now) / 60000), h = Math.floor(mins / 60)
+        return l.name + " reached, resets in " + (h >= 24 ? Math.floor(h / 24) + "d " + h % 24 + "h" : h ? h + "h " + mins % 60 + "m" : mins + "m")
+    }
+    Timer {
+        interval: 15000; repeat: true
+        running: root.expanded && Object.keys(root.limits).length > 0
+        triggeredOnStart: true
+        onTriggered: root.now = Date.now()
+    }
+    // Everyone but `from`, OpenCode first (free, so it is the one always
+    // there), ready ones only. One that is out itself is shown and cannot be
+    // picked.
+    function othersThan(from) {
+        const ids = ["opencode"].concat(providerIds.filter(p => p !== "opencode"))
+        return ids.filter(p => p !== from && providers[p] && providers[p].ready)
+            .map(p => ({ id: p, name: providerName(p), model: choiceOf(p).name, off: !!limitOf(p) }))
+    }
+    // Who ran out: the refused message's, else the one chosen now.
+    readonly property string switchFrom: !prompting && current && current.kind === "limit" ? current.provider : provider
+    readonly property var switchTo: othersThan(switchFrom)
+    readonly property bool switchable: switchTo.some(o => !o.off)
+    // The home card shows the board in place of her greeting.
+    readonly property bool blocked: switchable && !!limitOf(provider)
+    // The one the cable goes to, by name: the list can change under it.
+    property string switchPick: ""
+    readonly property int switchAt: {
+        const i = switchTo.findIndex(o => o.id === switchPick && !o.off)
+        return i >= 0 ? i : switchTo.findIndex(o => !o.off)
+    }
+    function switchStep(d) {
+        for (let i = switchAt + d; i >= 0 && i < switchTo.length; i += d)
+            if (!switchTo[i].off) { switchPick = switchTo[i].id; return }
+    }
+    // A click on another one lets the cable get there first.
+    function switchGo(i) {
+        const o = switchTo[i]
+        if (!o || o.off || switchTimer.running) return
+        switchTimer.interval = i === switchAt ? 1 : 340
+        switchPick = o.id
+        switchTimer.start()
+    }
+    signal switching()                  // a pick is being made: the board holds still
+    Timer {
+        id: switchTimer
+        onTriggered: {
+            const p = root.switchPick
+            if (!p || !root.switchTo.some(o => o.id === p && !o.off)) return
+            root.switching()
+            root.switchPick = ""
+            // The same key Settings writes, and set here too so it is true now.
+            UiConfig.aiProvider = p
+            Quickshell.execDetached([Settings.scriptDir + "/ui-prefs.sh", "set", "AI_PROVIDER", p])
+            const c = root.current
+            if (root.prompting) root.warm()
+            else if (c && c.kind === "limit" && c.job) root._start(c.job)
+        }
+    }
+
     // Settings -> AI -> EVE's capabilities (Basic / Advanced) is gone since
     // 2026-11-03: there is one kit, the broker's (chat.py's header says why).
     // UiConfig still reads AI_LEVEL from an old ui.conf; nothing uses it.
@@ -279,7 +363,7 @@ Singleton {
         // A finished reply that was on screen rests behind the orb, so Esc
         // here closes the island instead of uncovering it. One with a queue
         // behind it does not: the queue runs when it is dismissed.
-        if (phase === "result" && current && current.kind === "reply" && !queue.length) {
+        if (phase === "result" && _keeps(current) && !queue.length) {
             hidden = true; _parked = false; resting = true
         }
         listSessions()
@@ -343,11 +427,13 @@ Singleton {
     // The conversation the running turn belongs to. Not always sessionId: the
     // home card can be open on another one while this runs.
     property string _runSid: ""
+    property var _job: null             // its message, to send again elsewhere
     function _start(job) {
         _clear()
         previewMood = ""
         _runSid = job.sid
         if (!prompting && sessionId !== job.sid) { sessionId = job.sid; sessionTitle = job.title || "" }
+        _job = job
         query = job.text
         queryFiles = (job.files || []).map(f => f.split("/").pop())
         phase = "working"
@@ -369,6 +455,8 @@ Singleton {
     // Errors still go by themselves after 4 s: nothing in one to come back to.
     // A queue waiting on this card still runs the moment it is clicked away.
     property bool resting: false
+    // A refused message rests too: it is not sent yet, and could be long.
+    function _keeps(c) { return !!c && (c.kind === "reply" || c.kind === "limit") }
     function dismiss() {
         // The home card goes, and what is under it too, except an approval:
         // it has not been seen yet, so this click cannot be the answer to it.
@@ -378,7 +466,7 @@ Singleton {
         if (approvals.length) { deny(); return }
         if (busy) { hidden = true; return }     // the run carries on; the orb brings it back
         if (phase === "idle") return
-        if (phase === "result" && current && current.kind === "reply" && !queue.length) {
+        if (phase === "result" && _keeps(current) && !queue.length) {
             if (resting) return
             hidden = true; _parked = false; resting = true
             if (!prompting) attachments = []    // staged in a reply box clicked away
@@ -773,6 +861,21 @@ Singleton {
         else if (e.ev === "approve") { if (!root.approvals.length) root._startPick(e); root.approvals = root.approvals.concat([e]); root.hidden = false; root._raiseNext() }
         else if (e.ev === "result") {
             if (e.kind === "reply") { e.query = root.query; e.attached = root.queryFiles; if (root._runSid === root.sessionId) root.sessionTitle = e.title || root.sessionTitle }
+            if (e.kind === "limit") {
+                root.now = Date.now()
+                root.limits = Object.assign({}, root.limits, { [e.provider]:
+                    { name: e.name || "Usage limit", until: (e.resets || 0) * 1000, at: root.now, model: e.model || "" } })
+                // Nobody to offer: said like any other error.
+                const l = root.limits[e.provider]
+                e = root.othersThan(e.provider).some(o => !o.off)
+                    ? { kind: "limit", provider: e.provider, limit: l, query: root.query, attached: root.queryFiles, job: root._job }
+                    : { kind: "error", msg: root.limitText(l) }
+                root.switchPick = ""
+            } else if (e.kind === "reply" && root.limits[root._liveKey.split("|")[0]]) {
+                const l = Object.assign({}, root.limits)        // it answers again
+                delete l[root._liveKey.split("|")[0]]
+                root.limits = l
+            }
             root._result = e
         }
         else if (e.ev === "done") _finish()

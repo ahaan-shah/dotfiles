@@ -39,8 +39,8 @@
     {
       "name": "ChatGPT",
       "icon": "/home/USER/.local/share/icons/webapps/openai.svg",
-      "command": "chromium --app=https://chat.openai.com",
-      "windowClass": "chrome-chat.openai.com__-default",
+      "command": "chromium --app=https://chatgpt.com",
+      "windowClass": "chrome-chatgpt.com__-default",
       "separator": false
     },
     {

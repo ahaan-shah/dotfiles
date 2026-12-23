@@ -133,6 +133,44 @@ Singleton {
         return (e && e.name) || w.class.replace(/^.*\./, "")
     }
 
+    // ── only its own apps are heard in a space ────────────────────────────
+    // Ahaan, 2026-12-23: "only the space apps can send notifs, all others are
+    // on dnd". Do Not Disturb's meaning, so no drop and no sound, and it waits
+    // in the notification center. The space's apps are the ones saved in it and
+    // the ones open there. Asked by the daemon (Bar.qml) for each arrival.
+    //
+    // A sender that is no installed app is the desktop talking (notify-send:
+    // low battery, a screenshot saved) and is let through. So is any script
+    // that uses plain notify-send: nothing in it says who ran it.
+    function hushes(n) {
+        if (!root.current) return false
+        const from = root._sendersOf(n)
+        if (!from.length) return false
+        const ours = root.current.apps.map(a => a.name)
+        root.windowsIn(root.slot).forEach(w => {
+            const e = DesktopEntryCache.entryForClass(w.class)
+            if (e) ours.push(e.name)
+        })
+        return !from.some(name => ours.indexOf(name) >= 0)
+    }
+    // The names of the apps a notification can be from; none if it is no app's.
+    // Every web app's come from the browser, under the browser's name, whether
+    // it has a window of its own or is a tab. Only the site says which, and
+    // Chromium and Brave put that on the body's first line, then a blank one
+    // (measured on a private bus, 2026-12-23: "localhost:8931\n\nthe body").
+    // So a site that has a web app installed is that app, and any other site
+    // is the browser. Two web apps on one site cannot be told apart.
+    function _sendersOf(n) {
+        const e = DesktopEntryCache.entryNamed(n.desktopEntry) || DesktopEntryCache.entryNamed(n.appName)
+        if (!e) return []
+        if (/chrom|brave|edge|vivaldi/i.test(n.desktopEntry || n.appName)) {
+            const site = /^(?:https?:\/\/)?([a-z0-9.-]+)(?::\d+)?\n\n/i.exec(n.body || "")
+            const web = site ? DesktopEntryCache.webAppsAt(site[1]) : []
+            if (web.length) return web.map(w => w.name)
+        }
+        return [e.name]
+    }
+
     // SUPER+1..0, Tab and the wheel inside a space, sent by hyprland.lua over
     // finder.sock ("space:3", "space:next"). Here and not in Lua because the
     // order is the bar's, and the bar's is not one Hyprland knows.
