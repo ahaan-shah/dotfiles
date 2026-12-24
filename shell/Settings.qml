@@ -1340,9 +1340,10 @@ QtObject {
 
         if (key === "setup/ai" && r.id === "enabled")
             return { id: r.id, icon: r.icon, title: r.title, kind: r.kind,
-                     sub: r.sub || "", active: UiConfig.aiEnabled !== "off", pending: false }
+                     sub: JarvisState.noAi ? "no AI is installed for her to run on" : r.sub || "",
+                     active: UiConfig.aiEnabled !== "off" && !JarvisState.noAi, pending: false }
         if (key === "setup/ai" && r.id === "agent")
-            return { id: r.id, icon: r.icon, title: r.title, kind: r.kind, sub: r.sub, trail: JarvisState.chosen.name }
+            return { id: r.id, icon: r.icon, title: r.title, kind: r.kind, sub: r.sub, trail: JarvisState.noAi ? "None" : JarvisState.chosen.name }
         if (key === "setup/ai" && r.id === "keep")
             return Object.assign({}, r, { value: root.aiKeepDays })
         if (key === "setup/ai" && r.id === "font")
@@ -2344,6 +2345,7 @@ QtObject {
             return
         }
         if (key === "setup/ai" && row.id === "enabled") {
+            if (JarvisState.noAi) return
             root.setDockPref("AI_ENABLED", row.active === true ? "off" : "on")
             return
         }
@@ -2849,14 +2851,11 @@ QtObject {
         var inner = root._q(root.scriptDir + "/" + script.split(" ")[0])
         const args = script.split(" ").slice(1)
         for (let i = 0; i < args.length; i++) inner += " " + root._q(args[i])
-        // The closing line reads how the command ended (2026-09-30, Ahaan asked
-        // for "Done ✅"). The tick only on success — a tick under a failed
-        // pacman run would say the opposite of the screen above it. 130 is fzf
-        // cancelled with Esc: nothing happened, so the window just closes.
-        if (hold) inner += "; rc=$?; [ $rc -eq 130 ] && exit 0; " +
-            "if [ $rc -eq 0 ]; then printf '\\n✅ Done — press any key to close '; " +
-            "else printf '\\n⚠ Something went wrong — scroll up for the details. Press any key to close '; fi; " +
-            "read -rsn1 _"
+        // The script says how it ended (scripts/term-ui.sh: ◆ or ▲), so this is only
+        // the wait, in its style. It added "✅ Done" of its own until 2026-12-24.
+        // 130 is cancelled: nothing happened, so the window just closes.
+        if (hold) inner += "; [ $? -eq 130 ] && exit 0; " +
+            "printf '\\n  \\033[2mpress any key to close\\033[0m\\033[?25l'; read -rsn1 _"
         root._sh("kitty --title " + root._q(title) +
                  " -e bash -c " + root._q(inner))
     }

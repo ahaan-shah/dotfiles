@@ -1184,9 +1184,7 @@ def _terminal(title, script, args, wait_s=1800):
     rc = b.C.asks / f"rc-{time.time_ns()}"
     inner = shlex.join([str(SCRIPTS / script), *args])
     inner += (f"; rc=$?; echo $rc > {shlex.quote(str(rc))}; [ $rc -eq 130 ] && exit 0; "
-              "if [ $rc -eq 0 ]; then printf '\\n✅ Done — press any key to close '; "
-              "else printf '\\n⚠ Something went wrong — scroll up for the details. Press any key to close '; fi; "
-              "read -rsn1 _")
+              "printf '\\n  \\033[2mpress any key to close\\033[0m\\033[?25l'; read -rsn1 _")
     act.exec_cmd(shlex.join(["kitty", "--title", title, "-e", "bash", "-c", inner]))
     # A terminal closed with SUPER+C never writes rc: bash dies with it. The
     # first cut then waited out all 30 min with the turn stuck on "Pondering…

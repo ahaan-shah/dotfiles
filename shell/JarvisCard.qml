@@ -154,6 +154,7 @@ Item {
         }
         Rectangle {
             id: modelChip
+            visible: !JarvisState.noAi
             anchors.right: parent.right
             y: head.cy - height / 2
             width: modelLbl.implicitWidth + 18; height: 22

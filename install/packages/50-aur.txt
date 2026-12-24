@@ -2,8 +2,9 @@
 # package that fails to build costs that package and not the rest. Failures are
 # listed at the end of the run and in verify.
 #
-# The installer numbers this file and you type the ones to leave out (Ahaan,
-# 2026-11-06). Nothing here may be something the desktop cannot run without: without
+# What apps.txt has a row for can be unchecked in the installer; the rest is always
+# installed. Any of it can still fail to build, so nothing here may be something the
+# desktop cannot run without: without
 # them voxtype's bind does nothing, the cursor is the fallback theme, mimeapps.list is
 # repointed from Zen at chromium, and the dock drops pins for what is absent. The AUR packages
 # that ARE required never come through this file: python-pywal (10-core.txt),

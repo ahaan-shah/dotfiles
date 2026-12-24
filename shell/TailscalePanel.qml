@@ -8,19 +8,26 @@ PkPanel {
     readonly property int online: TailscaleState.peers.filter(x => TailscaleState.reachable(x)).length
     title: "Tailscale"
     glyph: bar.g.vpn
-    sub: TailscaleState.backend === "down" ? "tailscaled is not running"
+    sub: TailscaleState.backend === "missing" ? "Not installed"
+       : TailscaleState.backend === "down" ? "Not running"
        : TailscaleState.backend === "NeedsLogin" ? "Logged out"
        : TailscaleState.backend === "Stopped" ? "Off"
        : TailscaleState.backend === "" ? "Reading…"
        : !up ? TailscaleState.backend + "…"
        : online + " of " + TailscaleState.peers.length + " online"
-    hasSwitch: TailscaleState.backend !== "down"
+    readonly property bool down: TailscaleState.backend === "down"
+    hasSwitch: !down && TailscaleState.backend !== "missing"
     checked: TailscaleState.on
     switchBusy: TailscaleState.busy
     onToggled: (v) => TailscaleState.setOn(v)
 
     property bool exitOpen: false
-    Connections { target: TailscaleState; function onOpenChanged() { if (!TailscaleState.open) p.exitOpen = false } }
+    Connections {
+        target: TailscaleState
+        function onOpenChanged() { if (!TailscaleState.open) p.exitOpen = false }
+        // Closed for the browser: the catcher would eat the first click on it.
+        function onLoginOpened() { p.bar.tsVisible = false }
+    }
 
     readonly property string selId: TailscaleState.menuId
     // The last one stays while its card closes.
@@ -49,12 +56,16 @@ PkPanel {
     }
 
     PkReveal {
-        shown: TailscaleState.backend === "NeedsLogin"
+        shown: p.down || TailscaleState.backend === "NeedsLogin"
         PkSeg {
-            items: [{ label: "Log in with the browser" }]
+            items: [{ label: TailscaleState.loggingIn ? "One moment…" : p.down ? "Set up Tailscale" : "Log in with the browser" }]
             current: 0
-            onPicked: { TailscaleState.login(); if (TailscaleState.authUrl !== "") p.bar.tsVisible = false }
+            onPicked: TailscaleState.login()
         }
+    }
+    PkReveal {
+        shown: TailscaleState.backend === "missing"
+        PkNote { text: "Install the tailscale package first"; horizontalAlignment: Text.AlignHCenter }
     }
     PkAlert {
         text: TailscaleState.error || TailscaleState.health

@@ -4,7 +4,7 @@
 from. The disk half comes from archinstall's own suggest_single_disk_layout(),
 the only way to get one it accepts (map: "What a VM run found").
 
-Usage: archinstall-config.py <network-type> <bootloader> <user> <password>
+Usage: archinstall-config.py <network-type> <bootloader> <user> <password> [btrfs]
 Test-only additions to a real minimal install: openssh + sshd, so the harness
 has a way in. The key is added by custom_commands; nothing in the installer
 depends on either."""
@@ -19,8 +19,17 @@ pub = Path("/root/.ssh/authorized_keys").read_text().strip()
 dev = device_handler.get_device(Path("/dev/vda"))
 mod = asyncio.run(suggest_single_disk_layout(dev, filesystem_type=FilesystemType.EXT4, separate_home=False))
 disk = DiskLayoutConfiguration(config_type=DiskLayoutType.Default, device_modifications=[mod])
+layout = disk.json()
+if sys.argv[5:] == ["btrfs"]:
+    # The subvolumes archinstall itself suggests. Written in rather than asked for: its own
+    # function asks about them on the terminal.
+    for part in layout["device_modifications"][0]["partitions"]:
+        if part["mountpoint"] == "/":
+            part.update(fs_type="btrfs", mountpoint=None, mount_options=["compress=zstd"], btrfs=[
+                {"name": n, "mountpoint": m} for n, m in
+                (("@", "/"), ("@home", "/home"), ("@log", "/var/log"), ("@pkg", "/var/cache/pacman/pkg"))])
 cfg = {
-    "disk_config": disk.json(),
+    "disk_config": layout,
     "profile_config": {"profile": {"main": "Minimal"}},
     "bootloader_config": {"bootloader": boot, "uki": False, "removable": True},
     "network_config": {"type": net},

@@ -192,7 +192,24 @@ Singleton {
     // over 10 min old, so a CLI update shows up without a relaunch.
     readonly property var providerIds: ["claude", "codex", "agy", "opencode"]
     property var providers: ({})
-    readonly property string provider: providerIds.indexOf(UiConfig.aiProvider) >= 0 ? UiConfig.aiProvider : "claude"
+    // None of the four is needed since 2026-12-24 (the installer's Apps list), so the one
+    // picked in Settings may not be here: then it is the first that is.
+    readonly property string provider: {
+        const want = providerIds.indexOf(UiConfig.aiProvider) >= 0 ? UiConfig.aiProvider : "claude"
+        const here = p => !providers[p] || providers[p].installed !== false
+        return here(want) ? want : providerIds.find(here) || want
+    }
+    // And with none of them she stays off and says why (Ahaan, same day: "if none are
+    // selected eve should stay disabled and show no model provider selected or sumn").
+    readonly property bool noAi: providerIds.every(p => providers[p] && providers[p].installed === false)
+    // -> true, having said so, when there is nobody to ask. It also looks again, so the
+    // press after installing one works.
+    function _nobody() {
+        if (!noAi) return false
+        if (phase === "idle" || phase === "result") _show({ kind: "error", msg: "No AI selected. Install Claude Code, Codex, Gemini or OpenCode" })
+        forgetModels(); refreshModels()
+        return true
+    }
     readonly property var chosen: choiceOf(provider)
     readonly property string model: chosen.model
     readonly property string effort: chosen.effort
@@ -328,7 +345,7 @@ Singleton {
     // SUPER+ALT+E: the selected text, as an attachment of a NEW conversation
     // (chat.py selection), so "explain this" needs no copy and paste.
     function sendSelection() {
-        if (!enabled) return
+        if (!enabled || _nobody()) return
         selProc.running = false
         selProc.running = true
     }
@@ -348,7 +365,7 @@ Singleton {
 
     // fresh: SUPER+SPACE, a new conversation from this message on.
     function open(withVoice, fresh) {
-        if (!enabled) return
+        if (!enabled || _nobody()) return
         voice = !!withVoice
         voxOff = false
         // SUPER+SPACE again on a new chat not started yet: it is already that.
@@ -530,7 +547,7 @@ Singleton {
     // the last conversation comes back on its last reply, after a restart too
     // (chat.py history), and a chat with none opens the home card on it.
     function showCurrent() {
-        if (!enabled) return
+        if (!enabled || _nobody()) return
         if (prompting) {
             const fresh = _openSid !== "" && sessionId !== _openSid
             cancel()

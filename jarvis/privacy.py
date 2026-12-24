@@ -491,11 +491,14 @@ def selftest():
     d = Path(tempfile.mkdtemp())
     (d / "w.txt").write_text("# mine\n14 Marigold Lane, Springfield\n555 0142 777\nProject Bluebird\n")
     v = Vault(d / "vault.json", d / "w.txt")
+    # In two halves, because the backup rewrites every email in the public copy: whole ones
+    # made this selftest fail on each new machine (found in a VM install, 2026-12-24).
+    bob, priya, ta, repo = "bob" + "@site.org", "priya.k" + "@somewhere.org", "ta" + "@uni.edu", "git" + "@github.com:x/y.git"
     # numbers made for tests: 4111… is the card schemes' own test number, and
     # the 4-4-4 one was built to satisfy the check digit, not looked up.
     aad = next(f"2345 6789 {x:04d}" for x in range(1000, 1100) if verhoeff(f"23456789{x:04d}"))
     for name, t, gone in [
-        ("email", "write to REDACTED@example.invalid today", "REDACTED@example.invalid"),
+        ("email", f"write to {priya} today", priya),
         ("phone", "ring +91 98765 43210 now", "98765 43210"), ("phone bare", "mum 9876543210", "9876543210"),
         ("phone us", "call (415) 555-0132", "555-0132"),
         ("card", "visa 4111 1111 1111 1111 exp", "4111 1111 1111 1111"), ("aadhaar", f"no {aad} ok", aad),
@@ -520,24 +523,24 @@ def selftest():
         ("prose", "The password manager is KeePassXC, see the token docs."), ("required", "password is required"),
         ("sha", "commit 825bf19a6e3f0c1d2b3a4e5f60718293a4b5c6d7"), ("path", "/home/someone/src/dotfiles/install/lib x"),
         ("epoch", "at 1797943099 and 1797943099123"), ("decimals", "3.14159265358979 and 0.9876543210"),
-        ("git", "REDACTED@example.invalid:x/y.git"), ("ip and ver", "10.0.0.1 v2.1.355"), ("dates", "2026-12-22 10:15:33"),
+        ("git", repo), ("ip and ver", "10.0.0.1 v2.1.355"), ("dates", "2026-12-22 10:15:33"),
         ("equation", "y = 9876 * x + 4321"), ("not a card", "4111 1111 1111 1112"), ("keyboard", "keyboard: US, key = value")]:
         expect("kept: " + name, v.mask(t)[0], t)
     expect("asked for: a phone stays", v.mask("ring +91 98765 43210", light=True)[0], "ring +91 98765 43210")
     expect("asked for: a password does not", "hunter22" in v.mask("password = hunter22", light=True)[0], False)
     expect("asked for: his list does not", "luebird" in v.mask("project bluebird", light=True)[0], False)
-    expect("typed keeps an email", v.mask("mail REDACTED@example.invalid", typed=True)[0], "mail REDACTED@example.invalid")
+    expect("typed keeps an email", v.mask(f"mail {bob}", typed=True)[0], f"mail {bob}")
     expect("typed hides a password", "hunter22" in v.mask("my password is hunter22", typed=True)[0], False)
     expect("same value, same tag", v.mask("+91 98765 43210")[0], v.mask("ring +91 98765 43210")[0][5:])
-    m = v.mask("see REDACTED@example.invalid")[0]
+    m = v.mask(f"see {bob}")[0]
     tag = TAG.search(m)[0]
-    expect("no unmask in a URL", v.unmask(f"https://x.com/?q={tag} {tag}"), f"https://x.com/?q={tag} REDACTED@example.invalid")
+    expect("no unmask in a URL", v.unmask(f"https://x.com/?q={tag} {tag}"), f"https://x.com/?q={tag} {bob}")
     s = v.mask("password = hunter22")[0]
     expect("secret stays hidden", "hunter22" in v.unmask(s), False)
     expect("secret back in its own file", v.unmask(s, {TAG.search(s)[0]}), "password = hunter22")
     expect("secrets never on disk", "hunter22" in (d / "vault.json").read_text(), False)
     expect("vault is private", oct((d / "vault.json").stat().st_mode & 0o777), "0o600")
-    expect("vault reloads", Vault(d / "vault.json", d / "w.txt").unmask(m), "see REDACTED@example.invalid")
+    expect("vault reloads", Vault(d / "vault.json", d / "w.txt").unmask(m), f"see {bob}")
     expect("mask twice", v.mask(m)[0], m)
     o = Outbound(v)
     o.said("find a good pizza place near the station")
@@ -566,7 +569,7 @@ def selftest():
     expect("card: strange link is text", "[t](" in r, False)
     expect("papers", bool(private_content("HDFC\nStatement of Account\n...")), True)
     expect("papers: card", bool(private_content("order\n4111 1111 1111 1111")), True)
-    expect("papers: notes", private_content("Chapter 3. Biopotential amplifiers. Email the TA at REDACTED@example.invalid"), "")
+    expect("papers: notes", private_content(f"Chapter 3. Biopotential amplifiers. Email the TA at {ta}"), "")
     import shutil
     shutil.rmtree(d, ignore_errors=True)
     print(f"privacy: {bad} failed")

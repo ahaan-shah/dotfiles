@@ -2,7 +2,7 @@
 Type=Application
 Name=Opentern Dev
 GenericName=Market Analysis
-Comment=Development build of Opentern (94691a0+changes)
+Comment=Development build of Opentern (9bc3431)
 Exec=/home/USER/.local/bin/opentern-dev
 Icon=opentern-dev
 Terminal=false

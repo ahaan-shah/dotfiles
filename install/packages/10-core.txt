@@ -109,7 +109,7 @@ wl-clipboard              # finder's clipboard history + voxtype fallback
 jq
 socat                     # every IPC socket in this repo
 fd                        # finder file search
-fzf                       # finder fuzzy ranking
+fzf                       # finder fuzzy ranking; the install and remove lists
 bubblewrap                # EVE's sandbox (jarvis/sandbox.py); without it she does not start
 grim
 slurp
@@ -180,7 +180,7 @@ chromium                  # the dock's webapp entries are `chromium --app=...`,
 
 # ── what the desktop opens ────────────────────────────────────────────
 # Moved from 40-apps.txt on 2026-11-06, when that file became optional: each is
-# named by a bind, a bar button or a default opener, so a "no" to the extras would
+# named by a bind, a bar button or a default opener, so leaving it out would
 # leave a control that does nothing.
 mpv                       # mimeapps.list: every audio/video type
 imv                       # mimeapps.list: every image type

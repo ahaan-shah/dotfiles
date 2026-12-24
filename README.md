@@ -121,18 +121,19 @@ There's an assistant living in your desktop. Her name's EVE, she's Claude in a l
 curl -fsSL https://raw.githubusercontent.com/ahaan-shah/dotfiles/main/install/bootstrap.sh | bash
 ```
 
-It asks for your sudo password once, then it's on its own. Go get a sandwich. A few sandwiches, honestly: it takes **about an hour** and **around 37 GB of disk**, because AUR builds are gonna AUR build. Reboot when it's done, log in at the greeter, and hey, look at you.
+It opens a little installer: your sudo password, then one page with two lists, **Apps** and **Features**. Everything starts checked, so uncheck what you don't want and press Install. Then it's on its own. Go get a sandwich: with everything checked it takes **about half an hour** on a fast connection and **about 30 GB of disk**, because AUR builds are gonna AUR build. Got a fingerprint reader? It wants a finger at the end. Then press Reboot, log in at the greeter, and hey, look at you.
 
 One option, if you're the careful type. I respect that. I wish I was.
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/ahaan-shah/dotfiles/main/install/bootstrap.sh | bash -s -- --interactive    # ask me at every decision
+curl -fsSL https://raw.githubusercontent.com/ahaan-shah/dotfiles/main/install/bootstrap.sh | bash -s -- --plain    # plain text, asks at every decision
 ```
 
 Don't trust a stranger's curl pipe? Good! Great instinct, honestly. Clone it and read what it would do first:
 
 ```sh
 git clone https://github.com/ahaan-shah/dotfiles.git ~/.config/dotfiles
+~/.config/dotfiles/install/install.sh --preview    # click through the installer, installs nothing
 ~/.config/dotfiles/install/install.sh --dry-run    # prints every package, copy and service, changes nothing
 ~/.config/dotfiles/install/install.sh --list       # the phases
 ~/.config/dotfiles/install/install.sh --only hardware    # re-run just one
@@ -142,8 +143,8 @@ git clone https://github.com/ahaan-shah/dotfiles.git ~/.config/dotfiles
 
 I can hand you a whole desktop, but some things have to be yours:
 
-- **EVE**: run `claude` in a terminal and log in. That's it, she'll take it from there.
-- **Fingerprints**: `~/.config/dotfiles/install/install.sh --only fingerprint`, then put your finger on the thing.
+- **EVE**: she runs on Claude Code, Codex, Gemini or OpenCode, whichever you kept. For Claude, run `claude` in a terminal and log in. That's it, she'll take it from there. Kept none? She stays off and tells you why.
+- **More fingers**: the installer adds one. The rest go in Settings, Security, Fingerprints.
 - **Wi-Fi, browser logins, git identity, SSH keys**: yours, and never in this repo.
 
 ### Real talk

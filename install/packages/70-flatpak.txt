@@ -1,3 +1,3 @@
 # Flatpak application ids, installed system-wide from Flathub by the tools phase.
-# On the extras list (40-apps.txt).
+# Each is a row of apps.txt.
 org.jaspstats.JASP

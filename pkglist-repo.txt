@@ -49,6 +49,7 @@ greetd
 greetd-tuigreet
 gst-libav
 gst-plugin-pipewire
+gum
 gvfs
 gvfs-mtp
 gvfs-smb

@@ -358,7 +358,7 @@ list_pdf_viewers() {
 # can append `-e` to, so the value is Exec's first word. When that is an
 # absolute path and the bare name resolves to the same file on PATH, the bare
 # name is used ("/usr/bin/codium" -> codium); otherwise the path is kept
-# (allwrite's Exec is /home/USER/.local/bin/allwrite, and Hyprland's PATH is
+# (allwrite's Exec is ~/.local/bin/allwrite, spelled out, and Hyprland's PATH is
 # not promised to include ~/.local/bin).
 #
 # No per-terminal icon. The font has no mark for kitty, ghostty, alacritty or
@@ -539,7 +539,7 @@ desktop_for_cmd() {
         [ -f "$f" ] || continue
         e="$(sed -n 's/^Exec=//p' "$f" | head -1)"; e="${e%% *}"
         # ${c##*/} too: list_editors keeps a full path when the bare name is
-        # not on PATH (allwrite's /home/USER/.local/bin/allwrite).
+        # not on PATH (allwrite's, in ~/.local/bin).
         [ "${e##*/}" = "${c##*/}" ] && { basename "$f"; return 0; }
     done
     return 0

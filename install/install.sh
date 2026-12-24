@@ -8,21 +8,21 @@
 # the systemd units, the root-level rules, and the theme. It is idempotent —
 # re-running it is a supported way to repair a half-finished install.
 #
-#   ./install.sh                 full install
+#   ./install.sh                 full install, with the screens (lib/ui.sh)
+#   ./install.sh --preview       the same screens with nothing behind them
+#   ./install.sh --plain         full install as plain text, asking as it goes
+#   ./install.sh --yes           plain text, take every default, no prompts
 #   ./install.sh --dry-run       print every action, change nothing
-#   ./install.sh --yes           take every default, no prompts
 #   ./install.sh --only hardware run one phase
 #   ./install.sh --skip virt     skip a phase
 #   ./install.sh --list          list phases
-#   ./install.sh --no-aur        exclude a whole list in advance
-#                (also --with-aur, --no-webapps, --with-webapps, --no-extras, --with-extras)
+#   ./install.sh --no-apps       leave out everything on the Apps list (--all-apps: nothing)
 #
-# What the desktop needs is always installed. Three optional lists are numbered,
-# and you type the numbers to leave out, or "a" for all of them, right after
-# preflight so the rest of the run needs nobody: the AUR packages, the web apps,
-# and the extras (40-apps.txt, VMs, Flatpak, and the tools phase's downloads).
-# --yes keeps the last answers, or excludes nothing on a first run. Excluding
-# removes nothing that is already installed. A package that cannot be
+# What the desktop needs is always installed, and so is what is simply useful to have.
+# Two lists can be edited, Apps and Features, on one page before the long part starts;
+# the answers are kept, and every other way of running this uses the kept ones, or
+# leaves nothing out on a first run. Leaving something out removes nothing that is
+# already installed. A package that cannot be
 # installed costs only itself: the run carries on, names it at the end and exits
 # non-zero.
 #
@@ -42,18 +42,17 @@ ASSUME_YES=0
 NO_ROOT=0
 ONLY=""
 SKIP=""
-ASK_SETS=0
-FLAG_AUR=""        # all|none from --no-aur/--with-aur; empty means ask or reuse
-FLAG_WEBAPPS=""
-FLAG_EXTRAS=""
-EXCL_AUR=""        # what is left out, by name; see choose_optional_sets
-EXCL_WEBAPPS=""
-EXCL_EXTRAS=""
+PLAIN=0
+PREVIEW=0
+ENGINE=0           # this is the run behind the screens: ev() in common.sh, lib/ui.sh
+FLAG_APPS=""       # all|none left out, from --no-apps/--all-apps
+EXCL=""            # what is left out, by name: packages, downloads, launchers
+EXCL_FEATURES=""   # and phases: fingerprint hibernation snapshots
 PKG_FAILED=()
 MISSING_APPS=()
 LOGFILE="/tmp/hyprahaan-install-$(date +%Y%m%d-%H%M%S).log"
 
-ALL_PHASES="preflight packages configs hardware nvidia apps tools eve usersystemd system network virt theming hibernation snapshots fingerprint verify"
+ALL_PHASES="preflight packages configs hardware apps nvidia tools eve usersystemd system network virt theming hibernation snapshots fingerprint verify"
 
 # shellcheck source=lib/common.sh
 source "$SCRIPT_DIR/lib/common.sh"
@@ -71,13 +70,11 @@ while [ $# -gt 0 ]; do
         --dry-run)      DRY_RUN=1 ;;
         --yes|-y)       ASSUME_YES=1 ;;
         --no-root)      NO_ROOT=1 ;;
-        --ask-sets)     ASK_SETS=1 ;;   # show the three lists despite --yes (bootstrap.sh)
-        --with-aur)     FLAG_AUR=none ;;
-        --no-aur)       FLAG_AUR=all ;;
-        --with-webapps) FLAG_WEBAPPS=none ;;
-        --no-webapps)   FLAG_WEBAPPS=all ;;
-        --with-extras)  FLAG_EXTRAS=none ;;
-        --no-extras)    FLAG_EXTRAS=all ;;
+        --plain|--interactive) PLAIN=1 ;;     # --interactive: what it was called until 2026-12-24
+        --preview)      PREVIEW=1 ;;
+        --engine)       ENGINE=1; ASSUME_YES=1 ;;       # lib/ui.sh only
+        --no-apps)      FLAG_APPS=all ;;
+        --all-apps)     FLAG_APPS=none ;;
         --only)         ONLY="${2:-}"; shift ;;
         --skip)         SKIP="${SKIP} ${2:-}"; shift ;;
         --list)         echo "$ALL_PHASES" | tr ' ' '\n'; exit 0 ;;
@@ -90,34 +87,47 @@ done
 want_phase() {
     local p="$1"
     [ -n "$ONLY" ] && { [ "$ONLY" = "$p" ]; return; }
-    case " $SKIP " in *" $p "*) return 1 ;; esac
+    case " $SKIP $EXCL_FEATURES " in *" $p "*) return 1 ;; esac
     return 0
 }
 
 # ═══════════════════════════════════════════════════════════════════════
-# THE OPTIONAL SETS
+# THE CHOICES
 # ═══════════════════════════════════════════════════════════════════════
-# Three numbered lists, and the numbers typed are what gets left out (Ahaan,
-# 2026-11-06, replacing a y/n per set the same day: all-or-nothing made him choose
-# between Zen and the rest of the AUR). Same shape as system-update.sh's prompt,
-# except that a number that means nothing asks again: there it costs one update,
-# here it silently installs something for an hour.
+# Two lists, Apps and Features (Ahaan, 2026-12-24), picked on one page by lib/ui.sh.
+# They replace three numbered lists by where a package came from (AUR, web apps,
+# extras; 2026-11-06), 115 rows where nobody could tell what mattered. This file only
+# knows what is LEFT OUT, by name.
 #
-# Answers are kept here, not only in variables, because `--only verify` is a separate
+# Answers are kept in a file, not only in variables, because `--only verify` is a separate
 # run and has to know that a missing package was left out rather than lost. It lives
 # in ~/.local/state so it stays out of ~/.config, and therefore out of the mirror.
-CHOICES_FILE="$HOME/.local/state/hyprahaan/install-choices"
+STATE_DIR="$HOME/.local/state/hyprahaan"
+CHOICES_FILE="$STATE_DIR/install-choices"
 
-saved_exclusions() {  # saved_exclusions <aur|webapps|extras> -> names, or nothing
-    [ -r "$CHOICES_FILE" ] || return 0
-    sed -n "s/^exclude_$1=//p" "$CHOICES_FILE"
+# The three older keys are read too: what they left out stays out, also the names that
+# are on no list any more.
+load_choices() {
+    if [ -r "$CHOICES_FILE" ]; then
+        EXCL="$(sed -n 's/^exclude\(_aur\|_webapps\|_extras\)\{0,1\}=//p' "$CHOICES_FILE" | tr '\n' ' ')"
+        EXCL_FEATURES="$(sed -n 's/^exclude_features=//p' "$CHOICES_FILE")"
+    fi
+    case "$FLAG_APPS" in
+        none) EXCL="" ;;
+        all)  load_apps; EXCL="${APP_ITEMS[*]}" ;;
+        *)    return 0 ;;
+    esac
+    [ "$DRY_RUN" = 1 ] || save_choices
 }
 
-# Names are unique across the three lists, so one test serves every caller.
-is_excluded() {
-    case " $EXCL_AUR $EXCL_WEBAPPS $EXCL_EXTRAS " in *" $1 "*) return 0 ;; esac
-    return 1
+save_choices() {
+    mkdir -p "$STATE_DIR"
+    { printf '# What was left out in install.sh, kept as the default for the next run.\n'
+      printf 'exclude=%s\nexclude_features=%s\n' "$EXCL" "$EXCL_FEATURES"
+    } >"$CHOICES_FILE"
 }
+
+is_excluded() { case " $EXCL " in *" $1 "*) return 0 ;; esac; return 1; }
 
 # Web apps are the launchers that are only a URL: `chromium --app=...`. Keyed on the
 # Exec line rather than a list of names, because that directory also holds launchers
@@ -138,217 +148,41 @@ manifest_names() {
     while read -r k p; do printf '%s\n' "$p"; done < <(read_manifest "$SCRIPT_DIR/packages/$1.txt")
 }
 
-# ITEMS holds what gets stored and matched, LABELS what is shown. They differ only
-# for web apps, whose file is gmail.desktop and whose name is Gmail.
-#
-# Virtual machines are one entry because the nine packages are one thing: virt-manager
-# without libvirt pulls it back in anyway, and dropping dnsmasq or edk2-ovmf alone
-# leaves VMs that fail later, for a reason that names neither.
-list_items() {
-    ITEMS=(); LABELS=()
-    local d n
-    case "$1" in
-        aur)
-            while read -r n; do ITEMS+=("$n"); LABELS+=("$n"); done < <(manifest_names 50-aur)
-            ;;
-        webapps)
-            while read -r d; do
-                n="$(sed -n 's/^Name=//p' "$DOTDIR/webapps/applications/$d" | sed -n 1p)"
-                ITEMS+=("$d"); LABELS+=("${n:-${d%.desktop}}")
-            done < <(webapp_desktops)
-            ;;
-        extras)
-            while read -r n; do ITEMS+=("$n"); LABELS+=("$n"); done < <(manifest_names 40-apps)
-            if [ "${HW_KVM:-1}" = 1 ]; then
-                ITEMS+=(virtual-machines); LABELS+=("virtual-machines")
-            fi
-            while read -r n; do ITEMS+=("$n"); LABELS+=("$n"); done < <(manifest_names 70-flatpak)
-            for n in kaggle TinyTeX herdr agy; do ITEMS+=("$n"); LABELS+=("$n"); done
-            ;;
-    esac
-}
-
-# One entry per line while that fits the screen, as the short lists do. The extras
-# run to about 75, and the install starts on a bare TTY with no scrollback, so
-# those go into columns reading downward, each only as wide as its longest name, as
-# `ls` does. Measured at 80x25: equal columns took 41 lines. If it still cannot fit
-# it pages, because numbers that scrolled away are numbers nobody can choose.
-print_numbered() {
-    local n=$# size rows=24 cols=80 per r c i l len total shown=0 line
-    local -a e=("$@") wid
-    size="$(stty size </dev/tty 2>/dev/null || true)"
-    case "$size" in
-        [1-9]*" "[1-9]*) rows="${size% *}"; cols="${size#* }" ;;
-    esac
-    per=1
-    if [ "$n" -gt $((rows - 8)) ]; then
-        for ((per = 8; per > 1; per--)); do
-            r=$(( (n + per - 1) / per ))
-            wid=(); total=2
-            for ((c = 0; c < per; c++)); do
-                len=0
-                for ((i = c * r; i < (c + 1) * r && i < n; i++)); do
-                    if [ "${#e[$i]}" -gt "$len" ]; then len="${#e[$i]}"; fi
-                done
-                wid[c]=$((len + 5))    # "NN. " and a gap
-                total=$((total + wid[c]))
-            done
-            [ "$total" -gt "$cols" ] || break
+# load_apps -> APP_NAMES, and beside it APP_ITEMS, what each is made of ("r gcc-fortran").
+# packages/apps.txt, plus every web app it does not name, in alphabetical order.
+APP_NAMES=() APP_ITEMS=()
+load_apps() {
+    local line name w have_webapps named=" " rows=""
+    local -a items kept
+    [ "${#APP_NAMES[@]}" -eq 0 ] || return 0
+    have_webapps=" $(webapp_desktops | tr '\n' ' ')"
+    while IFS= read -r line; do
+        line="${line%%#*}"
+        case "$line" in *=*) ;; *) continue ;; esac
+        name="${line%%=*}"; name="${name%"${name##*[! ]}"}"
+        read -ra items <<<"${line#*=}"
+        kept=()
+        for w in "${items[@]}"; do
+            case "$w" in *.desktop) case "$have_webapps" in *" $w "*) ;; *) continue ;; esac ;; esac
+            kept+=("$w")
         done
-    fi
-    r=$(( (n + per - 1) / per ))
-    if [ "$per" = 1 ]; then wid=(0); fi
-    for ((i = 0; i < r; i++)); do
-        line=""
-        for ((c = 0; c < per; c++)); do
-            l=$((i + c * r))
-            [ "$l" -lt "$n" ] || continue
-            line="$line$(printf '%2d. %-*s' "$((l + 1))" "$((wid[c] > 4 ? wid[c] - 4 : 0))" "${e[$l]}")"
-        done
-        printf '  %s\n' "${line%"${line##*[! ]}"}"
-        shown=$((shown + 1))
-        if [ "$shown" -ge $((rows - 6)) ] && [ "$((i + 1))" -lt "$r" ]; then
-            printf '  %s-- Enter for the rest --%s' "$C_DIM" "$C_RST"
-            read -r _ </dev/tty || true
-            shown=0
-        fi
+        [ "${#kept[@]}" -gt 0 ] || continue
+        named+="${kept[*]} "
+        rows+="$name"$'\t'"${kept[*]}"$'\n'
+    done <"$SCRIPT_DIR/packages/apps.txt"
+    for w in $have_webapps; do
+        case "$named" in *" $w "*) continue ;; esac
+        name="$(sed -n 's/^Name=//p' "$DOTDIR/webapps/applications/$w" | sed -n 1p)"
+        rows+="${name:-${w%.desktop}}"$'\t'"$w"$'\n'
     done
+    while IFS=$'\t' read -r name w; do
+        [ -n "$name" ] || continue
+        APP_NAMES+=("$name"); APP_ITEMS+=("$w")
+    done < <(printf '%s' "$rows" | sort -f)
 }
 
-# parse_exclusions <answer> <count> — the 0-based positions to leave out, or
-# status 1 with the reason on stderr. "2 3", "2,3" and "2-5" all work.
-parse_exclusions() {
-    local ans="${1//,/ }" n="$2" t lo hi i
-    local -a out=()
-    case "${ans,,}" in
-        a|all)
-            for ((i = 0; i < n; i++)); do printf '%d\n' "$i"; done
-            return 0 ;;
-    esac
-    for t in $ans; do
-        case "$t" in
-            *[!0-9-]*|-*|*-|*-*-*) printf '    "%s" is not a number\n' "$t" >&2; return 1 ;;
-            *-*) lo="${t%-*}"; hi="${t#*-}" ;;
-            *)   lo="$t"; hi="$t" ;;
-        esac
-        # 10# so that a typed 08 is eight, not a bad octal number.
-        lo=$((10#$lo)); hi=$((10#$hi))
-        if [ "$lo" -lt 1 ] || [ "$hi" -gt "$n" ] || [ "$lo" -gt "$hi" ]; then
-            printf '    "%s" is not on this list of %d\n' "$t" "$n" >&2
-            return 1
-        fi
-        for ((i = lo; i <= hi; i++)); do out+=("$((i - 1))"); done
-    done
-    [ "${#out[@]}" -eq 0 ] || printf '%s\n' "${out[@]}"
-}
-
-# choose_set <aur|webapps|extras> <asked?> <title> <note>
-#
-# Precedence: a flag, then what is typed now, then the saved answer, then nothing
-# left out. Nothing left out is the default, Enter and --yes alike, because it is
-# the desktop as it is set up. Enter on a re-run keeps the last answer, so a repair
-# does not quietly bring back what was refused, and 0 is the way back to everything.
-#
-# Not asked with no terminal, for the reason maybe_reboot spells out: `[ -r /dev/tty ]`
-# passes where opening it fails, so the test opens it.
-choose_set() {
-    local key="$1" asked="$2" title="$3" note="$4" var flag saved ans pos i
-    local -a shown result
-    var="EXCL_${key^^}"
-    flag="FLAG_${key^^}"
-    saved="$(saved_exclusions "$key")"
-    list_items "$key"
-
-    if [ "${!flag}" = all ]; then
-        printf -v "$var" '%s' "${ITEMS[*]}"
-        CHOICE_DECIDED=1
-    elif [ "${!flag}" = none ]; then
-        printf -v "$var" '%s' ""
-        CHOICE_DECIDED=1
-    elif [ "$asked" = 1 ] && [ "${#ITEMS[@]}" -gt 0 ] \
-            && { [ "$ASSUME_YES" = 0 ] || [ "$ASK_SETS" = 1 ]; } \
-            && { : </dev/tty; } 2>/dev/null; then
-        shown=()
-        for ((i = 0; i < ${#ITEMS[@]}; i++)); do
-            case " $saved " in
-                *" ${ITEMS[$i]} "*) shown+=("${LABELS[$i]} *") ;;
-                *) shown+=("${LABELS[$i]}") ;;
-            esac
-        done
-        printf '\n%s%s%s\n' "$C_B" "$title" "$C_RST"
-        [ -z "$note" ] || printf '%s\n' "$note" | fold -s -w 76 | sed 's/^/  /'
-        print_numbered "${shown[@]}"
-        if [ -n "$saved" ]; then
-            printf '  %s* left out last time. Enter keeps that; 0 installs everything.%s\n' "$C_DIM" "$C_RST"
-        fi
-        while true; do
-            printf '  %sExclude%s (numbers like 2 3, a for all, Enter for none): ' "$C_B" "$C_RST"
-            read -r ans </dev/tty || ans=""
-            if [ -z "${ans// /}" ]; then
-                printf -v "$var" '%s' "$saved"
-                break
-            fi
-            if [ "$ans" = 0 ]; then
-                printf -v "$var" '%s' ""
-                break
-            fi
-            if pos="$(parse_exclusions "$ans" "${#ITEMS[@]}")"; then
-                result=()
-                for ((i = 0; i < ${#ITEMS[@]}; i++)); do
-                    case $'\n'"$pos"$'\n' in
-                        *$'\n'"$i"$'\n'*) result+=("${ITEMS[$i]}") ;;
-                    esac
-                done
-                printf -v "$var" '%s' "${result[*]}"
-                break
-            fi
-        done
-        if [ -n "${!var}" ]; then
-            ans=""
-            for ((i = 0; i < ${#ITEMS[@]}; i++)); do
-                case " ${!var} " in *" ${ITEMS[$i]} "*) ans="$ans${ans:+, }${LABELS[$i]}" ;; esac
-            done
-            printf '  %sLeaving out: %s%s
-' "$C_DIM" "$ans" "$C_RST"
-        else
-            printf '  %sInstalling all %d.%s\n' "$C_DIM" "${#ITEMS[@]}" "$C_RST"
-        fi
-        CHOICE_DECIDED=1
-    else
-        printf -v "$var" '%s' "$saved"
-    fi
-    _log_raw "EXCL  $key -> ${!var:-nothing}"
-}
-
-# The lists that a phase in this run would act on. `--only theming` shows nothing,
-# and neither does `--only verify`, which reads the saved answers: a machine that
-# has none was installed before these lists existed and is expected to have
-# everything, which is what an empty exclusion checks for.
-choose_optional_sets() {
-    local a_aur=0 a_web=0 a_ext=0
-    want_phase packages && { a_aur=1; a_ext=1; }
-    want_phase tools && { a_web=1; a_ext=1; }
-    want_phase configs && a_web=1
-    CHOICE_DECIDED=0
-    if [ $((a_aur + a_web + a_ext)) -gt 0 ] && { [ "$ASSUME_YES" = 0 ] || [ "$ASK_SETS" = 1 ]; }; then
-        printf '\n%sOptional software.%s Type the numbers to leave out. Everything the desktop\n' "$C_B" "$C_RST"
-        printf 'needs is installed either way, and leaving something out removes nothing.\n'
-    fi
-    choose_set aur "$a_aur" "AUR packages" \
-        "Built from source, the slow part. python-pywal is AUR too, but the colours need it, so it is always built."
-    choose_set webapps "$a_web" "Web apps" \
-        "Launchers that open a site in its own window."
-    choose_set extras "$a_ext" "Extras" \
-        "From the official repos, then Flathub and the web. Nothing depends on them."
-
-    if [ "$CHOICE_DECIDED" = 1 ] && [ "$DRY_RUN" = 0 ]; then
-        mkdir -p "$(dirname "$CHOICES_FILE")"
-        { printf '# What you left out in install.sh, kept as the default for the next run.\n'
-          printf 'exclude_aur=%s\nexclude_webapps=%s\nexclude_extras=%s\n' \
-                 "$EXCL_AUR" "$EXCL_WEBAPPS" "$EXCL_EXTRAS"
-        } >"$CHOICES_FILE"
-    fi
-}
+# Is this package a row's, so that "Your apps" installs it and not "Tools"?
+is_app() { load_apps; case " ${APP_ITEMS[*]} " in *" $1 "*) return 0 ;; esac; return 1; }
 
 # ═══════════════════════════════════════════════════════════════════════
 # 1 · PREFLIGHT
@@ -425,9 +259,11 @@ pac_install() {
 # The answer flags stop yay asking about diffs and cleans, which --noconfirm
 # does not cover. sudo_refresh, because a build can outlast a ticket and makepkg
 # would then ask from inside its own output (see common.sh).
+pkg_failed() { PKG_FAILED+=("$1"); ev failed "$1"; }
 aur_install() {
-    local p rc=0
+    local p rc=0 i=0 lo=$SPAN_LO hi=$SPAN_HI
     for p in "$@"; do
+        span $((lo + (hi - lo) * i / $#)) $((lo + (hi - lo) * (i + 1) / $#)); now "$p"; i=$((i + 1))
         if pacman -Qq "$p" >/dev/null 2>&1; then skip "$p already installed"; continue; fi
         sudo_refresh
         # voxtype-bin 1.2.1 stopped shipping every variant: its PKGBUILD fetches
@@ -447,7 +283,7 @@ aur_install() {
         if ! VOXTYPE_VARIANTS="$vv" run yay -S --needed --noconfirm --answerclean None --answerdiff None \
                  --removemake --cleanafter "$p" </dev/null; then
             warn "AUR package failed: $p (carrying on; it is listed at the end)"
-            PKG_FAILED+=("$p")
+            pkg_failed "$p"
             rc=1
         fi
     done
@@ -458,6 +294,7 @@ bootstrap_yay() {
     have yay && { skip "yay already present"; return 0; }
     sudo_refresh
     info "bootstrapping yay from the AUR"
+    now "yay"
     pac_install base-devel git
     local tmp="/tmp/yay-bootstrap-$$"
     run rm -rf "$tmp"
@@ -512,17 +349,28 @@ install_gpu_userspace() {
 # install_manifest <file...> — install every package listed, repo and AUR
 # alike, in two batches. yay is bootstrapped lazily, only if an AUR entry is
 # actually reached, so a machine that needs no AUR package never builds it.
+#
+# WHICH says which half of a mixed manifest: `needed` is what is on no list, `apps` is
+# what the Apps list has and nobody unchecked. Unset is all of it.
 install_manifest() {
-    local repo=() aur=() kind pkg f left=0
+    local repo=() aur=() kind pkg f left=0 lo=$SPAN_LO hi=$SPAN_HI mid
     for f in "$@"; do
         [ -r "$f" ] || { skip "$(basename "$f"): no such manifest"; continue; }
         while read -r kind pkg; do
+            case "${WHICH:-}" in
+                needed) ! is_app "$pkg" || continue ;;
+                apps)   is_app "$pkg" || continue ;;
+            esac
             if is_excluded "$pkg"; then left=$((left + 1)); continue; fi
             if [ "$kind" = aur ]; then aur+=("$pkg"); else repo+=("$pkg"); fi
         done < <(read_manifest "$f")
     done
     [ "$left" -eq 0 ] || skip "$left left out at your request"
+    [ $((${#repo[@]} + ${#aur[@]})) -gt 0 ] || return 0
+    # For the progress bar: one AUR package is about as long as ten others.
+    mid=$((lo + (hi - lo) * ${#repo[@]} / (${#repo[@]} + 10 * ${#aur[@]})))
     if [ "${#repo[@]}" -gt 0 ]; then
+        span "$lo" "$mid"
         info "installing ${#repo[@]} repository packages"
         # One name pacman cannot find aborts the whole transaction before it
         # installs anything: measured 2026-09-21, a repo rename cost the whole
@@ -531,11 +379,12 @@ install_manifest() {
         if ! pac_install "${repo[@]}"; then
             warn "that transaction failed — retrying one package at a time"
             for pkg in "${repo[@]}"; do
-                pac_install "$pkg" || { warn "package failed: $pkg"; PKG_FAILED+=("$pkg"); }
+                pac_install "$pkg" || { warn "package failed: $pkg"; pkg_failed "$pkg"; }
             done
         fi
     fi
     if [ "${#aur[@]}" -gt 0 ]; then
+        span "$mid" "$hi"
         bootstrap_yay
         info "installing ${#aur[@]} AUR packages (built from source — this is the slow part)"
         aur_install "${aur[@]}" || true
@@ -602,6 +451,7 @@ install_power_backend() {
 phase_packages() {
     phase "Packages"
 
+    step "Update the system"
     enable_multilib
 
     # -Syu, not -Sy: installing on top of a bare -Sy is a partial upgrade, and
@@ -612,17 +462,20 @@ phase_packages() {
     run sudo pacman -Sy --needed --noconfirm archlinux-keyring
     run sudo pacman -Su --noconfirm
 
-    install_gpu_userspace
-
     # Core and fonts go on every machine.
-    install_manifest "$SCRIPT_DIR/packages/10-core.txt" \
-                     "$SCRIPT_DIR/packages/30-fonts.txt"
-    install_manifest "$SCRIPT_DIR/packages/40-apps.txt"
+    step "Desktop"
+    span 0 6;   install_gpu_userspace
+    span 6 100; install_manifest "$SCRIPT_DIR/packages/10-core.txt"
+    step "Fonts"
+    install_manifest "$SCRIPT_DIR/packages/30-fonts.txt"
+
+    step "Tools"
+    span 0 55; WHICH=needed install_manifest "$SCRIPT_DIR/packages/40-apps.txt"
 
     # Laptop-only: the battery panel and the fingerprint reader have nothing
     # to do on a desktop.
     if [ -n "${HW_BATTERY:-}" ]; then
-        install_manifest "$SCRIPT_DIR/packages/20-laptop.txt"
+        span 55 58; install_manifest "$SCRIPT_DIR/packages/20-laptop.txt"
     else
         skip "no battery detected — laptop packages skipped"
     fi
@@ -631,19 +484,23 @@ phase_packages() {
     if is_excluded virtual-machines; then
         skip "virtual machines left out at your request"
     elif [ "${HW_KVM:-0}" = 1 ]; then
-        install_manifest "$SCRIPT_DIR/packages/60-virt.txt"
+        span 58 66; install_manifest "$SCRIPT_DIR/packages/60-virt.txt"
     else
         skip "no VT-x/AMD-V support — virtualisation packages skipped"
     fi
 
-    install_power_backend
+    span 66 68; install_power_backend
 
-    # AUR last: it is the slow, fallible part, so everything that can succeed
-    # has already succeeded by the time a build can fail.
+    # AUR last in each half: it is the slow, fallible part.
     # freesurfer-bin (18 GiB) was here behind --with-heavy until 2026-11-08. Ahaan:
     # it was a one-time install for one project and never belongs on a new machine,
     # so the manifest and the flag are gone rather than left defaulting to off.
-    install_manifest "$SCRIPT_DIR/packages/50-aur.txt"
+    span 68 100; WHICH=needed install_manifest "$SCRIPT_DIR/packages/50-aur.txt"
+
+    # Before the configs, which ask what is here: with no Zen they point the default
+    # browser at chromium.
+    step "Your apps"
+    WHICH=apps install_manifest "$SCRIPT_DIR/packages/40-apps.txt" "$SCRIPT_DIR/packages/50-aur.txt"
 
     if [ "${#PKG_FAILED[@]}" -gt 0 ]; then
         warn "${#PKG_FAILED[@]} package(s) failed: ${PKG_FAILED[*]}"
@@ -790,6 +647,15 @@ phase_configs() {
             # ~/.local/bin, and a .local/share-only pattern silently missed it.
             find "$HOME/.local/share/applications" -name '*.desktop' -exec \
                 sed -i "s#/home/[A-Za-z0-9_.-]\+/#$HOME/#g" {} +
+        fi
+        # Three of them open in Brave, which is a row of its own: without it they
+        # open in chromium, which is always here, rather than disappear.
+        if [ "$DRY_RUN" = 0 ] && ! have brave; then
+            for w in $(webapp_desktops); do
+                [ -f "$HOME/.local/share/applications/$w" ] || continue
+                sed -i -e 's/^Exec=brave /Exec=chromium /' -e 's/^StartupWMClass=brave-/StartupWMClass=chrome-/' \
+                    "$HOME/.local/share/applications/$w"
+            done
         fi
         ok "webapp launchers repointed at $HOME"
     fi
@@ -1279,8 +1145,9 @@ phase_apps() {
 # failure is recorded with the package failures rather than raised.
 try_tool() {
     local label="$1" cmd="$2"
+    now "$label"
     if run_sh "set -o pipefail; $cmd"; then ok "$label"
-    else warn "$label failed (carrying on)"; PKG_FAILED+=("$label"); fi
+    else warn "$label failed (carrying on)"; pkg_failed "$label"; fi
 }
 
 # The dock's pins, from the mirror's state/ (a path-scrubbed copy). Absolute
@@ -1296,11 +1163,13 @@ deploy_dock_pins() {
     [ -f "$src" ] || return 0
     [ ! -e "$dst" ] || { skip "dock pins already set on this machine"; return 0; }
     mkdir -p "$(dirname "$dst")"
-    python3 - "$src" "$dst" "$HOME" "$DOTDIR/webapps/applications" "$EXCL_WEBAPPS" <<'PY' || warn "dock pins not carried over"
+    python3 - "$src" "$dst" "$HOME" "$DOTDIR/webapps/applications" "$EXCL" <<'PY' || warn "dock pins not carried over"
 import json, os, re, shlex, shutil, sys
 src, dst, home, appdir, excluded = sys.argv[1:6]
 gone = set()
-for name in excluded.split():
+for name in (n for n in excluded.split() if n.endswith(".desktop")):
+    if not os.path.isfile(os.path.join(appdir, name)):
+        continue
     for line in open(os.path.join(appdir, name)):
         if line.startswith("Exec="):
             gone.add(re.sub(r"\s+%[a-zA-Z]\s*$", "", line[5:].strip()))
@@ -1310,6 +1179,9 @@ d = json.loads(text)
 def keep(p):
     if p["command"] in gone:
         return False
+    # The same swap the launchers got when Brave was left out.
+    if p["command"].startswith("brave --app=") and not shutil.which("brave"):
+        p["command"] = "chromium" + p["command"][5:]
     return shutil.which(shlex.split(p["command"])[0]) is not None
 d["pins"] = [p for p in d["pins"] if keep(p)]
 json.dump(d, open(dst, "w"), indent=2)
@@ -1324,16 +1196,18 @@ phase_tools() {
     # Claude Code: EVE's brain, and the CLI this desktop's agents panel reads.
     # Installed, never logged in: an account does not travel. eve phase below
     # says what is left to do.
-    if [ -x "$HOME/.local/bin/claude" ] || have claude; then
+    # A row of the Apps list since 2026-12-24: EVE runs on any of four, so none of them is
+    # needed (Ahaan: "someone else may have agy for example").
+    if is_excluded claude-code; then
+        skip "claude left out at your request"
+    elif [ -x "$HOME/.local/bin/claude" ] || have claude; then
         skip "claude already installed"
     else
-        try_tool "Claude Code CLI" "curl -fsSL https://claude.ai/install.sh | bash"
+        try_tool "claude-code" "curl -fsSL https://claude.ai/install.sh | bash"
     fi
 
-    # Everything from here to the launcher sweep is on the extras list. Claude Code,
-    # above, is not: EVE has nothing behind her without it. flatpak and uv are on the
-    # list too, so what needs them can be kept while they are not, and that has to
-    # say so rather than look like it worked.
+    # flatpak and uv could be left out once, and an old answer still counts, so what
+    # needs them has to say so rather than look like it worked.
     local fp
     if have flatpak; then
         run sudo flatpak remote-add --if-not-exists --system \
@@ -1343,7 +1217,7 @@ phase_tools() {
         if is_excluded "$fp"; then
             skip "$fp left out at your request"
         elif have flatpak; then
-            try_tool "flatpak $fp" "sudo flatpak install -y --noninteractive --system flathub $fp"
+            try_tool "$fp" "sudo flatpak install -y --noninteractive --system flathub $fp"
         elif [ "$DRY_RUN" = 0 ]; then
             warn "$fp needs flatpak, which is not installed"
         fi
@@ -1352,7 +1226,7 @@ phase_tools() {
     if is_excluded kaggle; then
         skip "kaggle left out at your request"
     elif have uv; then
-        try_tool "kaggle (uv tool)" "uv tool install --quiet kaggle || uv tool list | grep -c '^kaggle' >/dev/null"
+        try_tool "kaggle" "uv tool install --quiet kaggle || uv tool list | grep -c '^kaggle' >/dev/null"
     elif [ "$DRY_RUN" = 0 ]; then
         warn "kaggle needs uv, which is not installed"
     fi
@@ -1376,7 +1250,7 @@ phase_tools() {
 
     # Google's Antigravity CLI: what EVE runs when her agent is Gemini. In no Arch
     # package, and on no list until 2026-12-22. ChatGPT's (openai-codex)
-    # and OpenCode (opencode) are in 40-apps.txt; extras, because EVE's default is Claude. Google's own
+    # and OpenCode (opencode) are in 40-apps.txt. Google's own
     # script, read that day: no sudo, sha512 checked, puts agy in ~/.local/bin.
     # Not signed in here: that is Settings, AI, Agent, Gemini.
     if is_excluded agy; then
@@ -1384,7 +1258,7 @@ phase_tools() {
     elif [ -x "$HOME/.local/bin/agy" ] || have agy; then
         skip "agy already installed"
     else
-        try_tool "agy (Gemini for EVE)" "curl -fsSL https://antigravity.google/cli/install.sh | bash"
+        try_tool "agy" "curl -fsSL https://antigravity.google/cli/install.sh | bash"
     fi
 
     # Launcher entries that travelled without their program. wwrite, magpie,
@@ -1420,9 +1294,16 @@ phase_tools() {
 # ═══════════════════════════════════════════════════════════════════════
 # 6c · EVE  (the assistant: ~/.config/jarvis behind shell/Jarvis*)
 # ═══════════════════════════════════════════════════════════════════════
-# Everything except the login. chat.py runs the `claude` CLI, which reads
-# whoever is logged in from its own ~/.claude, so nothing here holds an account
-# and running `claude` once is the only thing left afterwards.
+# Everything except the login. chat.py runs the CLI of whichever AI she is on, and that
+# reads whoever is logged in from its own files, so nothing here holds an account and
+# signing in once is the only thing left afterwards.
+eve_ais() {     # the ones that are here, in the order she would rather have them
+    local a
+    for a in claude codex agy opencode; do
+        if [ -x "$HOME/.local/bin/$a" ] || have "$a"; then printf '%s\n' "$a"; fi
+    done
+}
+
 phase_eve() {
     phase "EVE"
     deploy_dir "$DOTDIR/jarvis" "$HOME/.config/jarvis" \
@@ -1436,7 +1317,10 @@ phase_eve() {
     if [ "$DRY_RUN" = 0 ] && ! ( cd "$HOME/.config/jarvis" && python3 privacy.py selftest ) >/dev/null 2>&1; then
         warn "EVE's privacy rules failed their selftest — run: python3 ~/.config/jarvis/privacy.py selftest"
     fi
-    ok "EVE in place (run \`claude\` once and log in; ChatGPT and Gemini sign in from Settings, AI, Agent)"
+    # Who answers is the shell's to settle: the one picked in Settings, or the first that is
+    # here when that one is not (JarvisState.provider).
+    if [ -z "$(eve_ais)" ]; then skip "no AI was picked, so EVE stays off until one is installed"
+    else ok "EVE in place (claude: run it once and log in; the others sign in from Settings, AI, Agent)"; fi
 }
 
 # ═══════════════════════════════════════════════════════════════════════
@@ -2361,8 +2245,8 @@ phase_fingerprint() {
 # 15 · VERIFY
 # ═══════════════════════════════════════════════════════════════════════
 V_PASS=0; V_FAIL=0
-chk()  { V_PASS=$((V_PASS+1)); ok "$1"; }
-bad()  { V_FAIL=$((V_FAIL+1)); err "$1"; }
+chk()  { V_PASS=$((V_PASS+1)); ok "$1"; ev checks "$V_PASS" "$V_FAIL"; }
+bad()  { V_FAIL=$((V_FAIL+1)); err "$1"; ev checks "$V_PASS" "$V_FAIL"; ev bad "$1"; }
 check() { if eval "$2" >/dev/null 2>&1; then chk "$1"; else bad "$1"; fi; }
 
 phase_verify() {
@@ -2489,20 +2373,22 @@ phase_verify() {
     # path, never from a keybind, so the bind sweep above cannot see them.
     # machine-mark.sh replaced about-system.sh on 2026-10-21 (the About sigil);
     # it reads machine-mark.jsonc and machine-mark-gpu.jsonc from beside itself.
+    # term-ui.sh is sourced by the seven install, remove and update windows, so without
+    # it all seven are a line of error (2026-12-24).
     # capture-wait.sh is the one worth naming explicitly — EVERY Tools row is
     # launched through it, so one missing file takes out the whole category
     # while each tool it wraps still works from its own keybind.
     for sm in ui-prefs.sh palette.sh cursor-theme.py list-keybinds.sh keybinds.sh window-rules.sh \
               icon-index.sh machine-mark.sh \
               privileged-run.sh change-password.sh firewall.sh fingerprint.sh \
-              webapp-install.sh webapp-remove.sh nightlight.sh ocr-region.sh \
+              webapp-install.sh webapp-remove.sh term-ui.sh nightlight.sh ocr-region.sh \
               capture-wait.sh screenrecord.sh wallpapers.sh; do
         [ -x "$HOME/.config/scripts/$sm" ] || miss_sm="$miss_sm $sm"
     done
     if [ -n "$miss_sm" ]; then
         bad "settings-menu back end missing or not executable:$miss_sm"
     else
-        chk "settings-menu back end deployed and executable (19 scripts)"
+        chk "settings-menu back end deployed and executable (20 scripts)"
     fi
 
     # The palettes themselves are DATA beside that script, and the Palette page
@@ -3052,7 +2938,13 @@ phase_verify() {
     check "EVE: secret policy selftest passes" "cd '$HOME/.config/jarvis' && python3 policy.py selftest"
     check "EVE: privacy selftest passes" "cd '$HOME/.config/jarvis' && python3 privacy.py selftest"
     check "EVE: her sandbox starts" "bwrap --unshare-user --unshare-net --ro-bind /usr /usr --symlink usr/lib /lib64 /usr/bin/true"
-    check "EVE: the claude CLI is installed" "[ -x '$HOME/.local/bin/claude' ] || command -v claude"
+    if [ -n "$(eve_ais)" ]; then
+        chk "EVE: has an AI to run on ($(eve_ais | tr '\n' ' ' | sed 's/ $//'))"
+    elif is_excluded claude-code && is_excluded openai-codex && is_excluded agy && is_excluded opencode; then
+        skip "EVE is off: no AI was picked"
+    else
+        bad "EVE: none of claude, codex, agy and opencode is installed"
+    fi
 
     # ── every package the manifests name ───────────────────────────────
     # pacman -Q rather than PKG_FAILED, so this also holds for `--only verify`
@@ -3150,26 +3042,67 @@ maybe_reboot() {
 # failures and verify's whole job is to count them. The cost of the subshell is
 # that what a phase sets dies with it, which is why PHASE_N is advanced here and
 # BACKUP_ROOT is re-derived at the end.
+# The name a phase goes by on the screens, and its share of a name it has company in.
+# packages has five of its own. A new phase needs a line here and, if the name is new,
+# one in ui.sh's build_steps.
+phase_step() {
+    case "$1" in
+        configs)     step "Settings"; span 0 15 ;;
+        hardware)    step "Settings"; span 15 20 ;;
+        apps)        step "Settings"; span 20 100; now "voice typing, Neovim" ;;
+        nvidia)      step "NVIDIA graphics" ;;
+        tools)       step "Downloads" ;;
+        eve)         step "EVE" ;;
+        usersystemd) step "Services"; span 0 5 ;;
+        system)      step "Services"; span 5 45 ;;
+        network)     step "Services"; span 45 75; now "wifi, bluetooth, firewall" ;;
+        virt)        step "Services"; span 75 100; now "virtual machines" ;;
+        theming)     step "Theme" ;;
+        hibernation) step "Hibernation" ;;
+        snapshots)   step "Snapshots" ;;
+        verify)      step "Final check" ;;
+    esac
+}
+
 FAILED_PHASES=()
 run_phase() {
     local p="$1" rc
     want_phase "$p" || return 0
+    phase_step "$p"
     case "$p" in
         preflight|packages|configs|tools|verify) "phase_$p"; return 0 ;;
     esac
     phase_close
     set +e
-    ( set -e; IN_SUBSHELL_PHASE=1; "phase_$p"; phase_close )
+    # A subshell drops traps, so the one engine mode sets is set again.
+    ( [ "$ENGINE" = 0 ] || trap 'exit 130' INT TERM HUP
+      set -e; IN_SUBSHELL_PHASE=1; "phase_$p"; phase_close )
     rc=$?
     set -e
+    [ "$rc" -ne 130 ] || [ "$ENGINE" = 0 ] || exit 130      # stopped, not failed
     PHASE_N=$((PHASE_N+1))
     if [ "$rc" -ne 0 ]; then
         err "the $p phase failed (exit $rc) — carrying on with the rest"
-        FAILED_PHASES+=("$p")
+        FAILED_PHASES+=("$p"); ev phase-failed "$p"
     fi
 }
 
 main() {
+    # The screens, unless asked otherwise or there is no terminal to draw on. They run
+    # this script again behind them with --engine.
+    if [ "$PREVIEW" = 1 ] || { [ "$ENGINE$PLAIN$ASSUME_YES$DRY_RUN$NO_ROOT" = 00000 ] && [ -z "$ONLY$SKIP" ]; }; then
+        if [ -t 0 ] && [ -t 1 ]; then
+            # shellcheck source=lib/ui.sh
+            source "$SCRIPT_DIR/lib/ui.sh"
+            ui_main
+        fi
+        [ "$PREVIEW" = 0 ] || { echo "--preview needs a terminal" >&2; exit 2; }
+    fi
+    load_choices
+    # Stopped from the screens (engine_stop in lib/ui.sh): end after the command that is
+    # running, which has been told too. $$ is the session, script(1) started it that way.
+    [ "$ENGINE" = 0 ] || { trap 'exit 130' INT TERM HUP; ev engine "$$"; }
+
     printf '%s╭──────────────────────────────────────────────╮%s\n' "$C_B$C_BLU" "$C_RST"
     printf '%s│  hyprahaan — Hyprland + Quickshell installer │%s\n' "$C_B$C_BLU" "$C_RST"
     printf '%s╰──────────────────────────────────────────────╯%s\n' "$C_B$C_BLU" "$C_RST"
@@ -3200,14 +3133,16 @@ main() {
     fi
 
     local p
-    # The lists go straight after preflight, where the hardware report and the
-    # sudo prompt have just been, so that the hour after them needs nobody.
-    for p in $ALL_PHASES; do
-        run_phase "$p"
-        [ "$p" != preflight ] || choose_optional_sets
-    done
+    for p in $ALL_PHASES; do run_phase "$p"; done
 
     phase_close
+    if [ "$ENGINE" = 1 ]; then
+        # The last screen says it from here. The text below is for the plain run.
+        [ "${#MISSING_APPS[@]}" -eq 0 ] || info "launchers removed, their program is not here: ${MISSING_APPS[*]}"
+        ev end
+        [ "${#PKG_FAILED[@]}" -eq 0 ] && [ "${#FAILED_PHASES[@]}" -eq 0 ] && [ "$V_FAIL" -eq 0 ]
+        exit
+    fi
     printf '\n%s══ Done in %s ══%s\n' "$C_B$C_GRN" "$(total_elapsed)" "$C_RST"
     cat <<NEXT
   Next steps:
@@ -3220,7 +3155,8 @@ main() {
        a live session, and ${C_B}complete-hardware-profile.sh${C_RST} fills it in
        automatically at your first login.
 
-    4. ${C_B}EVE${C_RST}: run ${C_B}claude${C_RST} once in a terminal and log in. That is all she needs.
+    4. ${C_B}EVE${C_RST}: run ${C_B}claude${C_RST} once in a terminal and log in, or sign in to another AI
+       in Settings, AI, Agent.
     5. Fingerprints, if this machine has a reader: ${C_B}$SCRIPT_DIR/install.sh --only fingerprint${C_RST}
 
   Backups of anything overwritten: $( [ -d "$HOME/.config-backup-$BACKUP_STAMP" ] && echo "$HOME/.config-backup-$BACKUP_STAMP" || echo "<nothing was overwritten>" )

@@ -185,8 +185,7 @@ choose_browser() {
 }
 
 if [ -n "$TTY" ]; then printf '\e[2J\e[H'; fi
-printf '\n  %s%s󰖟  Install a web app%s\n  %sA site in its own window, with its own icon%s\n\n' \
-    "$BOLD" "$ACC" "$RESET" "$DIM" "$RESET"
+printf '\n  %s%s󰖟  Install a web app%s\n\n' "$BOLD" "$ACC" "$RESET"
 
 # An empty answer asks again rather than ending the script. EOF still ends it.
 step_open; problem=""

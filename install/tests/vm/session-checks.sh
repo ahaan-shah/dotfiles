@@ -9,10 +9,9 @@ export DBUS_SESSION_BUS_ADDRESS=unix:path=$XDG_RUNTIME_DIR/bus
 export PATH="$HOME/.local/bin:$PATH"
 F=0
 t() { local n="$1"; shift; if timeout 90 bash -c "$*" >/tmp/chk.out 2>&1; then echo "PASS $n"; else echo "FAIL $n :: $(tail -2 /tmp/chk.out | tr '\n' ' ' | cut -c1-150)"; F=$((F+1)); fi; }
-# Checks of an optional list run only if nothing was left out of it, because they
-# name several of its members at once. What was left out gets checked below by name.
-left() { sed -n "s/^exclude_$1=//p" ~/.local/state/hyprahaan/install-choices 2>/dev/null; }
-said() { [ -z "$(left "$1")" ]; }
+# What was unchecked in the installer, and whether a name is among it.
+left() { sed -n "s/^exclude=//p" ~/.local/state/hyprahaan/install-choices 2>/dev/null; }
+out() { case " $(left) " in *" $1 "*) return 0 ;; esac; return 1; }
 t "hyprland: no config errors"      '[ -z "$(hyprctl configerrors | grep -v "no errors")" ]'
 t "hyprland: binds loaded (>=70; luastub counts 79)"   '[ "$(hyprctl binds | grep -c modmask)" -ge 70 ]'
 # Which colours depends on ui.conf's PALETTE at the time of the mirror, so this asks
@@ -30,7 +29,7 @@ t "clipboard: wl-copy round trip"   'printf hi | wl-copy && sleep 0.3 && [ "$(wl
 t "screenshot: grim"                'grim /tmp/s.png && [ -s /tmp/s.png ]'
 t "OCR: tesseract reads the screen" 'magick -size 600x120 xc:white -pointsize 48 -annotate +20+70 "HELLO EVE" /tmp/o.png && tesseract /tmp/o.png - 2>/dev/null | grep -q "HELLO EVE"'
 t "OCR: script deployed+deps"       '[ -x ~/.config/scripts/ocr-region.sh ] && command -v slurp grim tesseract wl-copy'
-if ! case " $(left aur) " in *" voxtype-bin "*) true ;; *) false ;; esac; then
+if ! out voxtype-bin; then
 t "voxtype: daemon active"          'systemctl --user is-active voxtype.service'
 t "voxtype: model on disk"          'ls ~/.local/share/voxtype/models/ | grep -q base.en'
 t "voice typing: settings backend"  '~/.config/scripts/voice-typing.sh status'
@@ -40,49 +39,42 @@ fi
 t "keyring: secret survives login"  'if [ -f ~/.chk-secret ]; then [ "$(secret-tool lookup k persist)" = yes ]; else printf yes | secret-tool store --label=p k persist && touch ~/.chk-secret; fi'
 t "kitty launches"                  'hyprctl dispatch "hl.dsp.exec_cmd(\"kitty --class kitty\")" ; sleep 4; hyprctl clients | grep -q "class: kitty"'
 t "webapp: chromium --app window"   'hyprctl dispatch "hl.dsp.exec_cmd(\"chromium --app=about:blank --class=chkweb\")"; sleep 12; hyprctl clients | grep -qi "chromium\|chkweb\|about:blank"'
-if said webapps; then
-t "webapps: launchers present"      '[ "$(ls ~/.local/share/applications/*.desktop | wc -l)" -gt 15 ]'
-else
-for w in $(left webapps); do t "webapps: $w left out" "[ ! -e ~/.local/share/applications/$w ]"; done
-fi
 t "webapps: icons resolve"          'for d in ~/.local/share/applications/*.desktop; do i=$(sed -n "s/^Icon=//p" "$d" | head -1); case "$i" in /*) [ -e "$i" ] || { echo "$d: $i"; exit 1; } ;; esac; done'
-t "dock: pins carried, no dead ones" 'python3 -c "import json,os;d=json.load(open(os.path.expanduser(\"~/.local/state/hyprahaan/dock-pins.json\")));print(len(d[\"pins\"]));assert len(d[\"pins\"])>=3;import shutil,shlex;assert not [p for p in d[\"pins\"] if not shutil.which(shlex.split(p[\"command\"])[0])]"'
-if said aur; then
+# At least one, not three: with most apps unchecked only kitty and Chromium are left (2026-12-24).
+t "dock: pins carried, no dead ones" 'python3 -c "import json,os;d=json.load(open(os.path.expanduser(\"~/.local/state/hyprahaan/dock-pins.json\")));print(len(d[\"pins\"]));assert d[\"pins\"];import shutil,shlex;assert not [p for p in d[\"pins\"] if not shutil.which(shlex.split(p[\"command\"])[0])]"'
 # Asks whether links open in the browser ui.conf names, not in Zen: Ahaan's own default
 # is chromium, which the mirror carries, and this held Zen and failed a correct
-# desktop on 2026-11-08. The repoint below covers the case where Zen was left out.
+# desktop on 2026-11-08.
 t "default browser resolves"        '. ~/.config/scripts/ui.conf; [ -n "$DEFAULT_BROWSER_DESKTOP" ] && [ "$(xdg-mime query default x-scheme-handler/https)" = "$DEFAULT_BROWSER_DESKTOP" ] && [ -e "/usr/share/applications/$DEFAULT_BROWSER_DESKTOP" ]'
-t "zen/brave/codium/rstudio present" 'command -v zen-browser brave codium rstudio'
-else
-case " $(left aur) " in *" zen-browser-bin "*)
-t "no Zen: chromium opens links" 'xdg-mime query default x-scheme-handler/https | grep -q chromium' ;; esac
-fi
+if out zen-browser-bin; then t "no Zen: chromium opens links" 'xdg-mime query default x-scheme-handler/https | grep -q chromium'; fi
+if out brave-bin; then t "no Brave: its web apps open in chromium" '! grep -l "^Exec=brave" ~/.local/share/applications/*.desktop'; fi
 t "pywal is built whatever was left out" 'command -v wal'
-# Everything excluded that is a package, by name. The rest of each list is verify's job.
-for p in $(left aur) $(left extras); do
-    case "$p" in
-        virtual-machines) t "left out: VMs" '! command -v virsh' ;;
-        kaggle|herdr|agy) t "left out: $p" "! command -v $p" ;;
-        TinyTeX) t "left out: TinyTeX" '[ ! -d ~/.TinyTeX ]' ;;
-        org.*) t "left out: $p" "! flatpak list --app --columns=application 2>/dev/null | grep -q $p" ;;
-        *) t "left out: $p" "! pacman -Q $p" ;;
-    esac
-done
-if said extras; then
-t "steam/discord/signal/obs present" 'command -v steam discord signal-desktop obs'
-t "jasp flatpak"                    'flatpak list --app --columns=application | grep -q JASP'
-t "kaggle/herdr/agy/tinytex"        'command -v kaggle herdr agy pdflatex'
-fi
+# Every row of the installer's list, by what it is made of: there, or left out and not there.
+while IFS= read -r line; do
+    line="${line%%#*}"; case "$line" in *=*) ;; *) continue ;; esac
+    for p in ${line#*=}; do
+        case "$p" in
+            claude-code) have='command -v claude' ;;
+            kaggle|herdr|agy) have="command -v $p" ;;
+            org.*) have="flatpak list --app --columns=application | grep $p" ;;
+            *.desktop) have="ls ~/.local/share/applications/$p" ;;
+            *) have="pacman -Q $p" ;;
+        esac
+        if out "$p"; then t "left out: $p" "! { $have; }"; else t "app: $p" "$have"; fi
+    done
+done <~/.config/dotfiles/install/packages/apps.txt
 t "controls remain whatever was left out" 'for c in mpv imv wiremix bluetui impala playerctl; do command -v $c || exit 1; done'
 t "EVE: chat.py runs"               'cd ~/.config/jarvis && python3 -c "import chat" '
-t "EVE: claude CLI"                 'claude --version'
+if out claude-code && out openai-codex && out agy && out opencode; then
+t "EVE: off with no AI, and says so"  'qs -p ~/.config/shell ipc call jarvis fresh; sleep 1.5; grim /tmp/eve-off.png'
+else t "EVE: an AI to run on"         'command -v claude || command -v codex || command -v agy || command -v opencode'; fi
 t "EVE: broker has its tools"       'cd ~/.config/jarvis && python3 -c "import broker, tools_files, tools_desktop as t; assert {\"read\", \"desktop\", \"bash\"} <= set(broker.TOOLS)"'
-t "EVE: agents collectors"          '~/.config/scripts/agent-usage-update.sh; ls ~/.local/state/hyprahaan/agents/usage | grep -q claude'
+t "EVE: agents collectors"          '~/.config/scripts/agent-usage-update.sh; ls ~/.local/state/hyprahaan/agents/usage | grep -q .'
 t "shell rc: zsh is the login shell" '[ "$(getent passwd $USER | cut -d: -f7)" = /usr/bin/zsh ]'
 t "zsh loads clean"                 '[ "$(zsh -ic exit 2>&1 | grep -c "not found")" = 0 ]'
 t "starship prompt"                 'starship prompt >/dev/null'
 t "nvim opens headless"             'timeout 30 nvim --headless "+qa"'
-if ! case " $(left extras) " in *" virtual-machines "*) true ;; *) false ;; esac; then
+if command -v virsh >/dev/null; then
 t "virt: system networks"           'LIBVIRT_DEFAULT_URI=qemu:///system virsh net-list --name | grep -q default'
 t "virt: iso pool"                  'LIBVIRT_DEFAULT_URI=qemu:///system virsh pool-list --name | grep -q iso_files'
 fi

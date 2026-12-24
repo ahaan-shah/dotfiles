@@ -50,10 +50,9 @@ back.
 
 **Where they run it.** Short, non-interactive commands can go through your
 CLI (in Claude Code, `! <command>` at the prompt puts the output in the
-conversation). **The installer cannot.** `bootstrap.sh` and `install.sh` ask
-for the sudo password and their three lists on `/dev/tty`, and a command an
-agent CLI runs has no terminal: measured in Claude Code, `/dev/tty` cannot be
-opened, so `sudo -v` fails before anything starts. The person runs the
+conversation). **The installer cannot.** `bootstrap.sh` and `install.sh` are
+full-screen and ask for the sudo password, and a command an agent CLI runs has no
+terminal: measured in Claude Code, `/dev/tty` cannot be opened, so nothing starts. The person runs the
 installer **in a real terminal**: on a bare machine, a second TTY
 (`Ctrl+Alt+F3`, log in; you keep running on the first, `Ctrl+Alt+F1` to come
 back), or by quitting your CLI, running it, and resuming the conversation
@@ -99,7 +98,7 @@ With `archinstall` from the Arch ISO:
 | Network | anything; NetworkManager is simplest, since the desktop uses it |
 | Filesystem | ext4 (the default) works. Choose **btrfs** only if they want system snapshots: the `snapshots` phase needs a btrfs root and skips itself otherwise |
 | Bootloader | any. The only phase that edits it (`hibernation`) handles UKI, Limine, systemd-boot and GRUB, and asks first |
-| Disk | ~37 GB free after the install, for everything |
+| Disk | about 35 GB free for everything (it uses about 30), more for their own files |
 
 Reboot, remove the USB, log in **on the TTY as that user** (not root).
 
@@ -120,8 +119,8 @@ Claude Code:
 curl -fsSL https://claude.ai/install.sh | bash
 ```
 
-then run `claude` and log in. The `tools` phase would install it anyway, so
-nothing is lost. Without a browser on the TTY, the login prints a link to open
+then run `claude` and log in. It is also a row of the installer's Apps list, so nothing
+is lost. Without a browser on the TTY, the login prints a link to open
 on another device.
 
 ### A4. The one line (the person runs it)
@@ -135,26 +134,25 @@ Before they run it, say what will happen:
 1. `bootstrap.sh` checks Arch, not-root, sudo and network, installs `git` if
    needed, clones the repo to `~/.config/dotfiles`, and starts
    `install/install.sh`.
-2. It asks for the **sudo password once**.
-3. It shows **three numbered lists** to leave things out of: AUR packages, web
-   apps, extras. Type numbers (`2 5-7`), `a` for the whole list, or Enter for
-   none. Help them choose: `install/README.md` → Packages says what each list
-   costs to leave out, and `install/packages/*.txt` comments every package.
-4. Then it needs nobody for **about an hour**, mostly AUR builds.
-5. `fingerprint` runs near the end and asks for a finger on the reader, if
-   the machine has one. They can skip it and run it later.
-6. It ends with a summary: failed phases, packages that could not install,
-   launchers dropped because their program is missing. **Read that summary
-   with them.**
+2. The first page checks the machine and asks for the **sudo password** (on a machine
+   without `git`, `bootstrap.sh` has asked once already, to install it).
+3. The second is **What to install**: Apps and Features, everything checked. Enter opens a
+   list, space unchecks, Tab goes to Install. Help them choose: `install/README.md` →
+   Packages says what leaving something out changes, and `install/packages/apps.txt` says
+   what each row is made of.
+4. Then it needs nobody for **about half an hour** on a fast connection. `l` shows the log, Ctrl+C asks whether to
+   stop; starting it again carries on.
+5. With a fingerprint reader it ends by enrolling a finger, which they can skip.
+6. The last page says what did not install and which checks failed, and offers the
+   reboot. **Read that page with them**, and the log if it names anything.
 
-Flags go after `bash -s --`, e.g. `... | bash -s -- --interactive`:
+Flags go after `bash -s --`, e.g. `... | bash -s -- --plain`:
 
 | Flag | Effect |
 |---|---|
-| `--interactive` | ask at every decision instead of taking defaults |
-| `--yes` | ask nothing, not even the three lists |
-| `--no-aur` / `--no-webapps` / `--no-extras` | leave out a whole list in advance |
-| `--with-aur` / `--with-webapps` / `--with-extras` | leave out nothing from it |
+| `--plain` | plain text instead of the screens, asking at every decision |
+| `--yes` | plain text, ask nothing and take every default |
+| `--no-apps` / `--all-apps` | leave out the whole Apps list / nothing from it |
 
 The careful version, which you can partly run yourself if you are on the target:
 
@@ -169,7 +167,7 @@ of `bash` (`HYPRAHAAN_BRANCH`, `HYPRAHAAN_DEST` also exist).
 
 ### A5. The phases, in order
 
-`preflight packages configs hardware nvidia apps tools eve usersystemd system
+`preflight packages configs hardware apps nvidia tools eve usersystemd system
 network virt theming hibernation snapshots fingerprint verify`
 (`install.sh --list` is authoritative). One line each is in
 `install/README.md` → "What the phases do".
@@ -183,8 +181,9 @@ network virt theming hibernation snapshots fingerprint verify`
 
 ### A6. If something failed
 
-1. Read the log: `/tmp/hyprahaan-install-<timestamp>.log` (the newest one;
-   `/tmp` is cleared on reboot, so read it before rebooting). The failing
+1. Read the log: `~/.local/state/hyprahaan/install.log`, everything the last run
+   printed. A `--plain` or `--yes` run leaves `/tmp/hyprahaan-install-<timestamp>.log`
+   instead, which a reboot clears. The failing
    phase's section names the command.
 2. Read that phase's section of `install/README.md`, then the phase itself in
    `install.sh` (`phase_<name>()`). Its comments say why each step exists.
@@ -208,8 +207,8 @@ They log in at the greeter. Then, in this order:
 | Step | How |
 |---|---|
 | Confirm the install | they run `~/.config/dotfiles/install/install.sh --only verify` and you read its output with them |
-| EVE | run `claude` once and log in; her card says `Not logged in` until then |
-| Fingerprints | `~/.config/dotfiles/install/install.sh --only fingerprint`, at the reader, if skipped earlier |
+| EVE | Claude Code: run `claude` once and log in. Codex, Gemini, OpenCode: Settings, AI, Agent. With none installed she says so and stays off |
+| Fingerprints | Settings, Security, Fingerprints, if skipped earlier or for more than one |
 | Wi-Fi | the bar's Wi-Fi panel, or `nmcli`. Passwords never travel |
 | Restore their data | copy back what A0 saved: `~/.local/state/hyprahaan/` files with the shell stopped (`SUPER+K`), EVE's folders, keys, repos |
 | Git, SSH, browser logins | theirs to set up |

@@ -9,22 +9,27 @@ network option), reboot, log in on the TTY as that user, and run one line:
 curl -fsSL https://raw.githubusercontent.com/ahaan-shah/dotfiles/main/install/bootstrap.sh | bash
 ```
 
-It asks for the sudo password once and shows three lists to exclude from, then needs
-nothing else from you. Then reboot and log in at the greeter. With every set: about an hour, most
-of it AUR builds, and ~37 GB on disk.
+It opens the installer: your password, then one page with two lists, **Apps** and
+**Features**, with everything checked. Uncheck what you do not want, press Install, and it
+needs nothing else from you but a finger at the end, if there is a reader. Then it offers
+the reboot, and you log in at the greeter. With everything checked: about half an hour on
+a fast connection, and about 30 GB on disk.
+
+A machine without `git` asks for the password once more before that, to install it.
 
 What only you can do afterwards, because it is yours and does not travel:
 
 | | |
 |---|---|
-| EVE and Claude Code | `claude` in a terminal, log in. EVE needs nothing else. Until then her card says `Not logged in` |
-| Fingerprints | `~/.config/dotfiles/install/install.sh --only fingerprint`, at the sensor |
+| EVE | She runs on whichever AI you kept on the Apps list. Claude Code: `claude` in a terminal, log in. The others: Settings, AI, Agent. With none installed she stays off and says so |
+| More fingers | Settings, Security, Fingerprints. The installer enrols one |
 | Backup to GitHub | Settings, System, Backup, Desktop configs. The first time it opens a terminal that signs you in, sets the git identity and picks or makes the repo |
+| Tailscale | The bar's Tailscale panel, **Set up Tailscale**: your password once, then log in or make an account in the browser |
 | Wifi, browser logins, SSH keys | Your accounts. Never in the mirror |
 | `magpie`, `opentern`, `spotsie`, `wwrite`, `herdr-app` | Built from your own repos, in no package. Their launcher rows and dock pins are dropped until they exist, and the run names them at the end |
 
-`--interactive` asks at each decision instead of taking the default. `--yes` asks
-nothing at all and excludes nothing.
+`--plain` is the same install as plain text, asking at each decision. `--yes` is plain text
+that asks nothing and takes every default.
 
 The mirror has to be published (`bkpdots`, then push) for a new machine to get
 the current desktop: the one line clones whatever is on GitHub.
@@ -32,12 +37,13 @@ the current desktop: the one line clones whatever is on GitHub.
 ## Try it without committing to anything
 
 ```sh
+./install.sh --preview       # the screens, with nothing behind them
 ./install.sh --dry-run       # print every single action, change nothing
 ./install.sh --list          # the phases
 ./install.sh --only hardware # re-run one phase
 ./install.sh --skip system   # skip one phase
 ./install.sh --yes           # no prompts, take every default
-./install.sh --no-aur        # exclude a whole list in advance (see Packages)
+./install.sh --no-apps       # leave out the whole Apps list (see Packages)
 ```
 
 `--dry-run` is exhaustive: every package, file copy, symlink, `sudo` call and
@@ -48,11 +54,11 @@ the current desktop: the one line clones whatever is on GitHub.
 | Phase | |
 |---|---|
 | `preflight` | Arch check, network check, hardware detection report, confirm |
-| `packages` | Core and fonts, the optional lists minus what you excluded, GPU userspace matched to the actual vendor, then the AUR packages (bootstrapping `yay` first). One that fails costs only itself; it is named at the end |
+| `packages` | Updates the system, then core and fonts, GPU userspace matched to the actual vendor, the tools, and the apps you kept. AUR packages come last in each half (bootstrapping `yay` first). One that fails costs only itself; it is named at the end |
 | `configs` | Deploys config directories into `~/.config`, backing up anything it overwrites. Marks the launchers **and the extensionless agent collectors** executable |
 | `hardware` | Detects this machine and writes `~/.config/scripts/hardware.env` |
 | `nvidia` | Only where there is an NVIDIA dGPU: PRIME offload, or a documented refusal |
-| `tools` | What pacman does not carry: the Claude Code CLI, then, unless excluded, the Flathub apps, `kaggle`, TinyTeX, herdr, `agy` (Gemini) |
+| `tools` | What pacman does not carry: what you kept of Claude Code, the Flathub apps, `kaggle`, TinyTeX, herdr, `agy` (Gemini) |
 | `eve` | Deploys `jarvis/` to `~/.config/jarvis`, makes `~/EVE`, runs the policy selftest |
 | `apps` | voxtype model + config, Spotify Wayland flag, battery cap preference, login shell |
 | `usersystemd` | User units, enables the battery watchdog timer and voxtype |
@@ -104,37 +110,31 @@ built by this installer back to the one it was authored on.
 
 ## Packages
 
-What the desktop needs is always installed. Three optional lists are numbered, right
-after preflight so the rest of the run needs nobody, and you type what to leave out:
+What the desktop needs is always installed, and so is what is simply useful to have: voice
+typing, virtual machines where the CPU can run them, printing, Docker (installed, left off),
+local AI (no model), screen sharing, the offline wiki, LaTeX, codecs, the terminal tools.
+Two lists can be edited before the long part starts:
 
-```
-AUR packages
-   1. bibata-cursor-theme
-   2. voxtype-bin
-   ...
-  Exclude (numbers like 2 3, a for all, Enter for none): 2 5-7
-```
+| List | |
+|---|---|
+| Apps | `packages/apps.txt`, one row per app whatever it is made of, plus every web app. Each opens as a checklist: space checks, `a` is all or none |
+| Features | Fingerprint login (with a reader), hibernation, snapshots (on btrfs). Only what the machine can do is listed |
 
-`2 3`, `2,3` and `2-5` all work, and `a` excludes the whole list. A number that is not
-on the list asks again.
-
-| List | Covers | Without it |
-|---|---|---|
-| AUR packages | `50-aur.txt` | No Zen: links open in chromium. No Bibata: the fallback cursor. No voxtype: voice typing's bind does nothing |
-| Web apps | The `chromium --app=` launchers and their icons | Nothing else changes; Settings can still add one |
-| Extras | `40-apps.txt`, `virtual-machines` (all of `60-virt.txt`), `70-flatpak.txt`, `kaggle`, TinyTeX, herdr, `agy` | No `openai-codex`, `agy` or `opencode`: EVE has no ChatGPT, no Gemini or no free models. No `man-db`: no man pages or EVE's `docs` tool. No `steam`: no 32-bit drivers either. No `flatpak` or `uv`: what needs them warns and is skipped |
+What leaving some of them out changes: without Zen, links open in chromium; without Brave,
+the three web apps that open in it use chromium; without Steam there are no 32-bit drivers;
+without Claude Code, Codex, Gemini or OpenCode, EVE runs on whichever is left, and with
+none of the four she stays off.
 
 Answers are kept in `~/.local/state/hyprahaan/install-choices`, which tells `verify` that
-a package left out is not a missing one. They are also the defaults on the next run: what
-was left out is starred, Enter keeps it, and `0` installs everything. Excluding later
-removes nothing: that is `pacman -R`. `--yes` keeps the last answers, or excludes nothing
-on a first run.
-
-`--no-aur`, `--no-webapps` and `--no-extras` exclude a whole list in advance, and
-`--with-aur`, `--with-webapps` and `--with-extras` exclude nothing from it. A dock pin or
-launcher whose program ended up absent is dropped, and the launchers are named at the end.
+something left out is not missing, and are how the page looks the next time. Unchecking
+something later removes nothing: that is Settings, Remove. `--yes` and `--plain` use the
+kept answers, or leave nothing out on a first run. `--no-apps` leaves out the whole Apps
+list, `--all-apps` nothing. A dock pin or launcher whose program ended up absent is dropped.
 The dock's pins are only written once, so something you add later gets its launcher
 but not its pin; pin it from the dock.
+
+To put a package on the Apps list, add a row to `apps.txt`. One that is in a manifest and
+not in that file is installed without a question.
 
 | Manifest | |
 |---|---|
@@ -172,16 +172,16 @@ work without hunting for firmware.
 
 ## Fingerprint
 
-If a reader is detected, the `fingerprint` phase offers to enrol fingers, one
-at a time, from a menu of all ten, and asks after each whether you want
-another. It runs second-to-last: it is the only phase that needs you physically
-at the machine, so everything that can be done without you already has been.
+With "Fingerprint login" checked, the installer ends on a page that enrols one finger, at
+the reader, through `scripts/fingerprint.sh` like the settings menu. In plain text it is the
+`fingerprint` phase, which offers a menu of all ten. Either way it is last: it is the only
+part that needs you at the machine.
 
 It enrols fingerprints only — it does **not** wire `pam_fprintd` into
 `/etc/pam.d`. The lockscreen calls `fprintd-verify` directly, so enrolment is
 all it needs, and editing `system-auth` is a well-known way to lock yourself
-out. `--yes` skips the phase rather than hanging on a swipe that cannot be
-automated; run it later with `--only fingerprint`.
+out. `--yes` skips it rather than hanging on a swipe that cannot be automated; run it later
+with `--only fingerprint`.
 
 ## One run, from a bare TTY
 

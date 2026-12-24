@@ -1,7 +1,5 @@
-# EXTRAS, from the official repos: nothing the desktop needs in order to work.
-# The installer numbers this file, 60-virt.txt (as one entry), 70-flatpak.txt and the
-# tools phase's downloads, and you type the ones to leave out (Ahaan, 2026-11-06).
-# This reverses the 2026-11-05 "installed unconditionally" rule.
+# From the official repos: nothing the desktop needs in order to work. What apps.txt has a
+# row for can be unchecked in the installer; the rest of this file is always installed.
 #
 # The test for this file: leave a package out and no bind, bar button, default
 # opener or verify check stops working. What fails that test lives in 10-core.txt,
@@ -98,7 +96,8 @@ opencode                  # EVE's free models, for when Claude is out of usage
 r
 steam                     # multilib; phase_packages enables that repo first
 syntax-highlighting
-tailscale                 # not enabled here either; it needs your login
+tailscale                 # not enabled here either; the bar's Tailscale panel
+                          #   starts it and logs you in (tailscale-login.sh)
 uv
 virtiofsd
 wayvnc                    # screen sharing over Tailscale: hyprland.lua starts

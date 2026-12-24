@@ -50,6 +50,19 @@ phase() {
     _log_raw "PHASE $*"
 }
 
+# ── What the screens are told ─────────────────────────────────────────────
+# lib/ui.sh runs this script behind it and reads its output. A line that starts with
+# a record separator (\036, in no program's output) is for it; any other run prints
+# nothing here.
+#   step NAME      a row of the list starts        span A B   the next bit of work is
+#   now TEXT       what to say beside it                      A to B percent of it
+#   engine PID, checks P F, bad TEXT, failed NAME, phase-failed NAME, died WHY, end
+SPAN_LO=0 SPAN_HI=100
+ev()   { [ "${ENGINE:-0}" = 0 ] || printf '\036%s\n' "$*"; }
+step() { SPAN_LO=0 SPAN_HI=100; ev step "$*"; }
+span() { SPAN_LO=$1 SPAN_HI=$2; ev span "$1" "$2"; }
+now()  { ev now "$*"; }
+
 total_elapsed() { _fmt_secs $(( $(date +%s) - RUN_START )); }
 
 # ── sudo, asked for once and kept warm ────────────────────────────────────
@@ -110,6 +123,7 @@ skip()   { printf '  %s·%s %s\n' "$C_DIM" "$C_RST" "$*"; _log_raw "SKIP  $*"; }
 die()    {
     err "$*"
     # Inside an isolated phase this ends the phase, not the install (run_phase).
+    [ -n "${IN_SUBSHELL_PHASE:-}" ] || ev died "$*"
     [ -n "${IN_SUBSHELL_PHASE:-}" ] || printf '\n%sInstall aborted.%s Log: %s\n' "$C_RED" "$C_RST" "$LOGFILE" >&2
     exit 1
 }

@@ -73,7 +73,8 @@ anything non-obvious with the installer.
 2. Rebooted, logged in **on the TTY as that user** (not root, not the ISO).
 3. Network up. On wifi with nothing else: `nmcli device wifi connect <ssid> --ask`
    or `iwctl`.
-4. Roughly **37 GB free** and **about an hour**, most of it AUR builds.
+4. Roughly **35 GB free** (it uses about 30) and **about half an hour** on a fast connection, for
+   everything. Less with apps unchecked.
 
 ### Run it
 
@@ -88,18 +89,20 @@ curl -fsSL https://raw.githubusercontent.com/ahaan-shah/dotfiles/main/install/bo
 
 `bootstrap.sh` checks Arch/non-root/sudo/network, installs `git` if missing,
 clones this repo to `~/.config/dotfiles`, and execs `install/install.sh`. It
-asks for the sudo password once, then shows three numbered lists (AUR packages,
-web apps, extras) to exclude from, e.g. `2 5-7`, `a` for all, Enter for none.
-After that it needs nobody. Reboot when it finishes and log in at the greeter.
+opens on a password box, then one page with two lists, **Apps** (web apps
+included) and **Features**, everything checked. They uncheck what they do not
+want and press Install. After that it needs nobody, except a finger at the end
+if there is a reader. The last page names anything that failed, with Try again
+(it only does what is missing) and Reboot. Then they log in at the greeter.
 
 Flags pass through with `bash -s -- <flags>`:
 
 | Flag | Effect |
 |---|---|
-| `--interactive` | Ask at every decision instead of taking defaults |
-| `--yes` | Ask nothing, not even the three lists |
-| `--no-aur` / `--no-webapps` / `--no-extras` | Exclude a whole list in advance |
-| `--with-aur` / `--with-webapps` / `--with-extras` | Exclude nothing from that list |
+| `--preview` | Walk through the screens. Installs nothing |
+| `--plain` | Plain text instead of the screens, asking at every decision |
+| `--yes` | Plain text that asks nothing and takes every default |
+| `--no-apps` / `--all-apps` | Leave out, or keep, the whole Apps list |
 
 **If the person (or you) wants to read before running**, which is the better
 habit:
@@ -113,7 +116,7 @@ git clone https://github.com/ahaan-shah/dotfiles.git ~/.config/dotfiles
 
 ### The phases
 
-`preflight packages configs hardware nvidia apps tools eve usersystemd system
+`preflight packages configs hardware apps nvidia tools eve usersystemd system
 network virt theming hibernation snapshots fingerprint verify`
 
 Control them with `--only <phase>` and `--skip <phase>` (repeatable).
@@ -136,8 +139,8 @@ Things the installer deliberately **does not** do, so don't "fix" them unasked:
 
 | | |
 |---|---|
-| EVE / Claude Code | Run `claude` in a terminal and log in. Until then EVE's card says `Not logged in` |
-| Fingerprints | `~/.config/dotfiles/install/install.sh --only fingerprint`, at the sensor |
+| EVE | She runs on Claude Code, Codex, Gemini (`agy`) or OpenCode, whichever is installed. Claude Code: run `claude` in a terminal and log in. The others: Settings, AI, Agent. With none installed she stays off and says `No AI selected` |
+| More fingerprints | The installer enrols one. Settings, Security, Fingerprints for the rest |
 | Wifi, browser logins, git identity, SSH keys | Their accounts. Never in this repo |
 
 ### Customising after a full install
@@ -336,7 +339,8 @@ for e in ${opt[@]+"${opt[@]}"}; do
     p="${e%%|*}"; [ -n "${said[$p]:-}" ] && continue; said[$p]=1
     pacman -T "$p" >/dev/null 2>&1 || missopt+=("$e")
 done
-has jarvis && ! command -v claude >/dev/null 2>&1 && echo "MISSING   the claude CLI (EVE): curl -fsSL https://claude.ai/install.sh | bash, then run claude to log in"
+has jarvis && ! command -v claude >/dev/null 2>&1 && ! command -v codex >/dev/null 2>&1 && ! command -v agy >/dev/null 2>&1 && ! command -v opencode >/dev/null 2>&1 &&
+    echo "MISSING   an AI for EVE, any one of claude, codex, agy, opencode. Claude Code: curl -fsSL https://claude.ai/install.sh | bash, then run claude to log in"
 
 if [ "${#missreq[@]}" -gt 0 ]; then
     echo "REQUIRED packages not installed:"; printf '  %s\n' "${missreq[@]}"
@@ -472,8 +476,9 @@ it sets), `btop` (F12), `nautilus` (SUPER+E), and the screenshot, recording
 and OCR packages above for those binds.
 
 **`jarvis/` (EVE)**: `python`, `playerctl` (music), `poppler`,
-`imagemagick`, `wl-clipboard`, `grim`, `slurp`, plus the **Claude Code CLI**,
-which is not a pacman package. Give the user the official installer command
+`imagemagick`, `wl-clipboard`, `grim`, `slurp`, plus **one AI to run on**:
+Claude Code, Codex, Gemini (`agy`) or OpenCode. For Claude Code, which is not a
+pacman package, give the user the official installer command
 (`curl -fsSL https://claude.ai/install.sh | bash`) and tell them to run
 `claude` once to log in. Optional: `man-db` for EVE's docs tool.
 
@@ -500,7 +505,7 @@ lockscreen/ ──reads──▶ ~/.cache/wal/colors.json, ~/.local/state/hyprah
             ──needs──▶ /etc/pam.d/vlock (from `kbd`), optionally fprintd
 
 hypr/hypridle.conf ──runs──▶ lockscreen/lockscreen-launch.sh, scripts/kbd-backlight-idle.sh
-jarvis/ (EVE) ──needs──▶ shell/ (its UI lives in shell/Jarvis*.qml) + the `claude` CLI
+jarvis/ (EVE) ──needs──▶ shell/ (its UI lives in shell/Jarvis*.qml) + one of `claude`, `codex`, `agy`, `opencode`
 scripts/palette.sh + palettes/ ──writes──▶ ~/.cache/wal/  (everything above follows)
 ```
 
@@ -670,10 +675,11 @@ first. Then:
 cp -a ~/src/hyprahaan/jarvis ~/.config/jarvis && mkdir -p ~/EVE
 ```
 
-Tell the user to install the `jarvis/` packages and the Claude Code CLI
-themselves (`curl -fsSL https://claude.ai/install.sh | bash`, or their
-preferred method), then run `claude` once to log in. EVE says
-`Not logged in` until they do.
+Tell the user to install the `jarvis/` packages and one AI themselves: Claude
+Code (`curl -fsSL https://claude.ai/install.sh | bash`, or their preferred
+method, then run `claude` once to log in), Codex, Gemini (`agy`) or OpenCode.
+EVE says `No AI selected` with none installed, and `Not logged in` until they
+have logged in.
 
 Binds: `SUPER+SPACE` → `qs -p ~/.config/shell ipc call jarvis fresh`; see
 `hypr/hyprland.lua` for the rest (`open`, `voice`, `peek`, `selection`).

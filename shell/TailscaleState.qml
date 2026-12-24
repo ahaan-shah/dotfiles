@@ -6,7 +6,8 @@ import Quickshell.Io
 
 // What the bar's Tailscale dropdown shows and does (Bar.qml, "TAILSCALE
 // PANEL"), all through the `tailscale` CLI. No sudo anywhere: the daemon's
-// OperatorUser pref is this user. Polled only while the panel is open.
+// OperatorUser pref is this user, which login() sees to. Polled only while the
+// panel is open, or while a login is waiting for its page.
 Singleton {
     id: root
 
@@ -18,7 +19,8 @@ Singleton {
     }
 
     // BackendState: Running | Stopped | NeedsLogin | Starting | ...;
-    // "" until the first read, "down" when tailscaled does not answer.
+    // "" until the first read, "down" when tailscaled does not answer,
+    // "missing" when the package is not there.
     property string backend: ""
     property string selfName: ""
     property string selfIp: ""
@@ -48,12 +50,12 @@ Singleton {
     readonly property bool busy: act.running
 
     // A status read costs 8 ms. Every 3 s was a wait you could see.
-    Timer { interval: 1000; running: root.open; repeat: true; triggeredOnStart: true; onTriggered: root.refresh() }
+    Timer { interval: 1000; running: root.open || root.loggingIn; repeat: true; triggeredOnStart: true; onTriggered: root.refresh() }
     function refresh() { if (!status.running) status.running = true }
 
     Process {
         id: status
-        command: ["timeout", "5", "tailscale", "status", "--json"]
+        command: ["sh", "-c", "command -v tailscale >/dev/null || { echo missing; exit; }; exec timeout 5 tailscale status --json"]
         stdout: StdioCollector { onStreamFinished: root.read(this.text) }
     }
 
@@ -66,7 +68,9 @@ Singleton {
     function read(text) {
         let s
         try { s = JSON.parse(text) } catch (e) {
-            root.backend = "down"; setList("peers", []); setList("peerIds", []); setList("exits", [])
+            root.backend = text.trim() === "missing" ? "missing" : "down"
+            root.authUrl = ""; root.health = ""      // a stopped daemon's URL is a dead one
+            setList("peers", []); setList("peerIds", []); setList("exits", [])
             return
         }
         root.backend = s.BackendState || "down"
@@ -78,10 +82,8 @@ Singleton {
         root.selfDns = dns(self)
         root.authUrl = s.AuthURL || ""
         root.health = root.backend === "Running" ? (s.Health || []).join("\n") : ""
-        if (root._openAuth && root.authUrl !== "") {
-            root._openAuth = false
-            Quickshell.execDetached(["xdg-open", root.authUrl])
-        }
+        if (root.loggingIn && root.authUrl !== "") openLogin()
+        else if (root.loggingIn && root.backend === "Running") root.loggingIn = false
         const list = [], ex = []
         for (const k in (s.Peer || {})) {
             const p = s.Peer[k]
@@ -167,17 +169,20 @@ Singleton {
         id: act
         stdout: StdioCollector { onStreamFinished: {
             const nl = this.text.indexOf("\n")
-            if (parseInt(this.text) !== 0) {
+            const rc = parseInt(this.text)
+            if (rc !== 0) {
                 root.want = -1
-                root.error = this.text.slice(nl + 1).trim() || "Tailscale did not answer in time"
+                root.loggingIn = false
+                // 3: the password box was cancelled, which is not an error.
+                if (rc !== 3) root.error = this.text.slice(nl + 1).trim() || "Tailscale did not answer in time"
             }
             root.refresh()
         } }
     }
-    function perform(args) {
+    function perform(args, limit) {
         if (act.running) return false
         root.error = ""
-        act.command = ["sh", "-c", "out=$(timeout 20 \"$@\" 2>&1); echo $?; printf '%s' \"$out\"", "sh"].concat(args)
+        act.command = ["sh", "-c", "t=$1; shift; out=$(timeout $t \"$@\" 2>&1); echo $?; printf '%s' \"$out\"", "sh", limit || 20].concat(args)
         act.running = true
         return true
     }
@@ -187,13 +192,28 @@ Singleton {
     }
     function setExit(ip) { perform(["tailscale", "set", "--exit-node=" + ip]) }
 
-    // `up` prints a URL and blocks until the login is done in the browser, so
-    // it is detached with no pipes (SIGPIPE rule); the URL comes from a poll.
-    property bool _openAuth: false
+    // From any state short of connected, a machine where tailscaled was never
+    // started included: tailscale-login.sh does what is missing (one password)
+    // and asks for a login, whose URL then comes from a poll. 300 s is for the
+    // password. Until 2026-12-24 this was a bare `tailscale up` with its output
+    // thrown away, so a fresh install was refused and nothing said so.
+    property bool loggingIn: false
+    signal loginOpened()             // the browser has the page: the panel gets out of its way
     function login() {
-        if (root.authUrl !== "") { Quickshell.execDetached(["xdg-open", root.authUrl]); return }
-        root._openAuth = true
-        Quickshell.execDetached(["sh", "-c", "setsid timeout 300 tailscale up </dev/null >/dev/null 2>&1 &"])
+        if (root.loggingIn) return
+        if (root.authUrl !== "") { openLogin(); return }
+        if (perform([Settings.scriptDir + "/tailscale-login.sh"], 300)) root.loggingIn = true
+    }
+    function openLogin() {
+        root.loggingIn = false
+        Quickshell.execDetached(["xdg-open", root.authUrl])
+        root.loginOpened()
+    }
+    // `up` just waits when it cannot reach Tailscale, so the page never comes.
+    Timer {
+        interval: 20000
+        running: root.loggingIn && !act.running
+        onTriggered: { root.loggingIn = false; root.error = "No login page came — check the internet connection and try again" }
     }
 
     function copy(text) {
