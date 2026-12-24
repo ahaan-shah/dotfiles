@@ -237,12 +237,13 @@ Singleton {
             const w = home.find(w => fetch.indexOf(w) < 0 && root._isApp(w, a, sp.apps))
             if (w) fetch.push(w); else missing.push(a)
         })
-        // One batch, moved before the workspace is shown, so they are there
-        // when it is rather than arriving after.
-        Quickshell.execDetached(["hyprctl", "--batch",
-            fetch.map(w => "dispatch hl.dsp.window.move({ workspace = " + n
-                           + ", follow = false, window = 'address:" + w.address + "' }) ; ").join("")
-            + "dispatch hl.dsp.focus({ workspace = " + n + " })"])
+        // One chunk, moved before the workspace is shown, so they are there
+        // when it is rather than arriving after. fade_to_workspace is
+        // hyprland.lua's: a fade, where any other workspace switch slides.
+        Quickshell.execDetached(["hyprctl", "eval",
+            fetch.map(w => "hl.dispatch(hl.dsp.window.move({ workspace = " + n
+                           + ", follow = false, window = 'address:" + w.address + "' })) ").join("")
+            + "fade_to_workspace(" + n + ")"])
         if (!sp.autoOpen || there.length > 0) return
         // Leaving and coming back while the apps are still starting must not
         // start them twice.

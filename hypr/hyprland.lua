@@ -612,6 +612,30 @@ hl.curve("swirl",  { type = "bezier", points = { {0.02, 1}, {0.2, 1.2} } })
 -- the distance spread over the whole length.
 hl.curve("glide",  { type = "bezier", points = { {0.33, 1}, {0.68, 1} } })
 
+-- Going into a space fades, where the other workspace switches slide (Ahaan,
+-- 2026-12-24: a slide did not feel like going into anything). A zoom drawn by the
+-- shell was live for a few minutes first: "A simple fade wouldve worked bro. Keep
+-- it lowkey minimal." It is in the log at 9d3b4d0; do not bring it back.
+--
+-- The style is read as the switch starts and the length as it runs, so putting
+-- the slide back on the next line leaves this one a fade. What to put back is
+-- whatever hl.animation was last given: wrapped rather than written out here,
+-- because window-rules.sh re-applies the lengths through hyprctl eval, which is
+-- this same Lua state. Global for the same reason: the shell calls it by name.
+local _hl_animation = hl.animation
+local ws_anim
+hl.animation = function(t)
+    if type(t) == "table" and t.leaf == "workspaces" then ws_anim = t end
+    return _hl_animation(t)
+end
+function fade_to_workspace(n)
+    if ws_anim then
+        _hl_animation({ leaf = "workspaces", enabled = true, speed = ws_anim.speed, bezier = ws_anim.bezier, style = "fade" })
+    end
+    hl.dispatch(hl.dsp.focus({ workspace = n }))
+    if ws_anim then _hl_animation(ws_anim) end
+end
+
 -- animation = NAME, ONOFF, SPEED, CURVE[, STYLE]  →  hl.animation({...})
 -- A style like "popin 0%" goes in the `style` field.
 --
@@ -884,8 +908,10 @@ end
 
 -- Ahaan's pick, 2026-12-22: an easy one for the drawer, a three-key one to
 -- leave. Both do nothing with spaces off, and the second nothing on Home.
+-- The drawer was SUPER+H for two days; G since 2026-12-24, his call. Leaving
+-- stayed on H, because SUPER+SHIFT+G is the Gita.
 -- desc: Opens or closes the spaces sidebar
-hl.bind("SUPER + H",         hl.dsp.exec_cmd("echo \"space:toggle\" | socat - UNIX-CONNECT:/tmp/finder.sock"))
+hl.bind("SUPER + G",         hl.dsp.exec_cmd("echo \"space:toggle\" | socat - UNIX-CONNECT:/tmp/finder.sock"))
 -- desc: Leaves the space, back to Home
 hl.bind("SUPER + SHIFT + H", hl.dsp.exec_cmd("echo \"space:home\" | socat - UNIX-CONNECT:/tmp/finder.sock"))
 
