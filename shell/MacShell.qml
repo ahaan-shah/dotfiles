@@ -360,6 +360,7 @@ Scope {
                         screen: modelData
                         angle:  dockWindow.curAngle
                         side:   dockWindow.curSide
+                        grounded: dockWindow.flyT === 1 && dockWindow.edge !== UiConfig.barEdge
 
                         // 0 shown, 1 hidden: slid off its own edge by its own depth
                         // plus 16. Matches Finder's box animation: uniform ~150ms

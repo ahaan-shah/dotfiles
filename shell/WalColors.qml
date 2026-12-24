@@ -1,6 +1,7 @@
 pragma Singleton
 
 import QtQuick
+import Quickshell
 import Quickshell.Io
 
 // Reads ~/.cache/wal/colors.json and re-reads it live whenever wal regenerates
@@ -70,6 +71,7 @@ QtObject {
             if (watchProc.running) return
             root._buf = ""
             readProc.running = true
+            root._recolourCursor()
             watchRestartTimer.restart()
         }
     }
@@ -79,6 +81,15 @@ QtObject {
         interval: 300
         repeat: false
         onTriggered: watchProc.running = true
+    }
+
+    // The mouse cursor wears the palette too, and it is picture files the
+    // compositor has to load, so it is started here, on the same event as our
+    // own colours, rather than by palette.sh after wal exits (2026-12-24: that
+    // was visibly late). Free when the colours have not changed.
+    function _recolourCursor() {
+        Quickshell.execDetached(["setsid", "bash", "-c",
+            "exec ~/.config/scripts/palette.sh cursor </dev/null >/dev/null 2>&1"])
     }
 
     function _parse(raw) {
@@ -115,5 +126,6 @@ QtObject {
         root._buf = ""
         readProc.running = true
         watchProc.running = true
+        _recolourCursor()   // a palette changed while the shell was off
     }
 }

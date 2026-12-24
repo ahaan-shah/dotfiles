@@ -101,6 +101,10 @@ QtObject {
     // the dock's pin toast keep `line`: they are transient and ARE the focus
     // while open.
     readonly property color barLine:   Qt.tint(root.bg, root.alpha(root.col7, 0.25))
+    // How solid the bar's ground is, and the dock's with it (2026-12-24, Ahaan:
+    // "make the docks background look like the bars always. So its uniform like
+    // one unit"). Bar.qml has why it is 0.9, and why 1 under Always hide.
+    readonly property real  barGround: UiConfig.barAutohide === "on" ? 1 : 0.9
     readonly property color hairline:  root.alpha(root.text, 0.10)   // dividers inside it
     // There is no rowHover any more. It was alpha(col7, 0.035) — deliberately
     // far below rowSel, because at 0.07 a hovered row read as a second

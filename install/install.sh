@@ -843,10 +843,11 @@ phase_configs() {
     # both enumerate with `[ -x ]`. Measured on a clone with the bits stripped:
     # update.sh exits 0, writes no record, and the agents module never appears
     # in the bar. A silent zero, which is why it is fixed here rather than
-    # left to git.
+    # left to git. cursor-theme.py is the same: palette.sh asks `[ -x ]` and
+    # without the bit the cursor is quietly never made (2026-12-24).
     if [ "$DRY_RUN" = 0 ]; then
         find "$HOME/.config/scripts" "$HOME/.config"/{shell,lockscreen} \
-             -maxdepth 1 \( -name '*.sh' -o -name 'agent-usage-*' \) \
+             -maxdepth 1 \( -name '*.sh' -o -name 'agent-usage-*' -o -name 'cursor-theme.py' \) \
              -exec chmod +x {} + 2>/dev/null || true
     fi
     ok "launch scripts and agent collectors marked executable"
@@ -2093,8 +2094,15 @@ phase_theming() {
     # GTK / cursor. Purely cosmetic, and only if the themes actually installed.
     if have gsettings; then
         local gs="gsettings set org.gnome.desktop.interface"
-        [ -d /usr/share/icons/Bibata-Original-Ice ] && run_sh "$gs cursor-theme 'Bibata-Original-Ice'"
-        run_sh "$gs cursor-size 28"
+        # The palette's cursor if it can be made, else the theme it is made from.
+        if [ -d /usr/share/icons/Bibata-Modern-Classic ]; then
+            local cur="Bibata-Modern-Classic"
+            [ -x "$HOME/.config/scripts/palette.sh" ] && \
+                run "$HOME/.config/scripts/palette.sh" cursor || true
+            [ -f "$HOME/.local/share/icons/Hyprahaan-Cursor/index.theme" ] && cur="Hyprahaan-Cursor"
+            run_sh "$gs cursor-theme '$cur'"
+        fi
+        run_sh "$gs cursor-size 24"
         [ -d /usr/share/icons/Papirus-Dark ] && run_sh "$gs icon-theme 'Papirus-Dark'"
         # The Arch package installs lowercase, suffixed directory names
         # (catppuccin-mocha-blue-standard+default). Only switch to it if it is
@@ -2484,7 +2492,7 @@ phase_verify() {
     # capture-wait.sh is the one worth naming explicitly — EVERY Tools row is
     # launched through it, so one missing file takes out the whole category
     # while each tool it wraps still works from its own keybind.
-    for sm in ui-prefs.sh palette.sh list-keybinds.sh keybinds.sh window-rules.sh \
+    for sm in ui-prefs.sh palette.sh cursor-theme.py list-keybinds.sh keybinds.sh window-rules.sh \
               icon-index.sh machine-mark.sh \
               privileged-run.sh change-password.sh firewall.sh fingerprint.sh \
               webapp-install.sh webapp-remove.sh nightlight.sh ocr-region.sh \
@@ -2494,7 +2502,7 @@ phase_verify() {
     if [ -n "$miss_sm" ]; then
         bad "settings-menu back end missing or not executable:$miss_sm"
     else
-        chk "settings-menu back end deployed and executable (18 scripts)"
+        chk "settings-menu back end deployed and executable (19 scripts)"
     fi
 
     # The palettes themselves are DATA beside that script, and the Palette page

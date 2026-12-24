@@ -11,7 +11,7 @@
 #
 # The "aur:" prefix is what read_manifest keys on, so one parser handles every
 # manifest in this directory.
-aur:bibata-cursor-theme   # hyprland.lua sets XCURSOR_THEME=Bibata-Original-Ice
+aur:bibata-cursor-theme   # cursor-theme.py recolours its Bibata-Modern-Classic
 aur:voxtype-bin           # CTRL+. push-to-talk dictation. -bin: prebuilt
                           # release binaries, same /usr/lib/voxtype layout
                           # (so voxtype.service.d/vulkan.conf still resolves);

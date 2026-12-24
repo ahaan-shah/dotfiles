@@ -287,7 +287,7 @@ Scope {
     // overlays windows under Always hide.
     // (Kept opaque under Always hide even though it reserves its zone while
     // shown now: it slides in over windows before they have moved out.)
-    readonly property real barGround: barAuto ? 1 : 0.9
+    readonly property real barGround: Theme.barGround
     property bool barHover: false
     onBarHoverChanged: barHover ? barGrace.stop() : barGrace.restart()
     Timer { id: barGrace; interval: 1000 }

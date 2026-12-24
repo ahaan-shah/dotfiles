@@ -215,7 +215,33 @@ fanout() {
     # border colours, so the new file does nothing until the config is re-read.
     # The four shells need no push at all: they watch the cache themselves.
     command -v hyprctl >/dev/null 2>&1 && hyprctl reload >/dev/null 2>&1 || true
+
     return 0
+}
+
+# The mouse cursor: rounded Bibata, filled with the accent and outlined in
+# the background (cursor-theme.py, 2026-12-24).
+#
+# Not in fanout(): the shell runs it (WalColors.qml), on the same file event
+# that repaints the bar. From here it had to wait for wal to exit first, and the
+# arrow changed visibly after everything else (Ahaan, 2026-12-24: "change it
+# with the shell only").
+#
+# Two setcursor calls because Hyprland skips one that names the theme and size
+# it already has, and here the name stays the same while the files change. So
+# one size up, once the still cursors are written, and back when the animated
+# ones are too: the nearest images to 25 are the 24 ones, and nothing shows.
+# (Going through Bibata-Modern-Classic instead flashed black and white.)
+# setcursor also writes the cursor-theme gsetting, which is how running GTK apps
+# hear of it. An XWayland app that is already open keeps the old colours until
+# it is restarted.
+cursor_theme() {
+    [ -x "$SELF_DIR/cursor-theme.py" ] || return 0
+    local size="${XCURSOR_SIZE:-24}" stage bump
+    "$SELF_DIR/cursor-theme.py" 2>/dev/null | while read -r stage; do
+        if [ "$stage" = arrow ]; then bump=1; else bump=0; fi
+        hyprctl setcursor Hyprahaan-Cursor "$((size + bump))" >/dev/null 2>&1 || true
+    done || true
 }
 
 # Chromium (and the webapps the dock launches through it) and Brave.
@@ -356,6 +382,8 @@ case "${1:-}" in
     # Light/dark alone, from whatever the cache holds — for install.sh, which
     # primes pywal with `wal -i` directly and so never reaches fanout().
     color-scheme) color_scheme ;;
+    # The cursor alone: the shell's, and install.sh's before there is a shell.
+    cursor) cursor_theme ;;
     apply)   [ $# -ge 2 ] || die "usage: palette.sh apply <name>"; apply "$2" ;;
     wallpaper-changed)
              [ $# -ge 2 ] || die "usage: palette.sh wallpaper-changed <path>"
@@ -364,6 +392,7 @@ case "${1:-}" in
         echo "usage: $(basename "$0") list [light|dark]" >&2
         echo "       $(basename "$0") current" >&2
         echo "       $(basename "$0") color-scheme" >&2
+        echo "       $(basename "$0") cursor" >&2
         echo "       $(basename "$0") apply <name>" >&2
         echo "       $(basename "$0") wallpaper-changed <path>" >&2
         exit 2

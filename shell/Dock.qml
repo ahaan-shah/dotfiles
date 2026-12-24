@@ -2,6 +2,7 @@ pragma ComponentBehavior: Bound
 
 import QtQuick
 import QtQuick.Controls
+import QtQuick.Shapes
 import Quickshell
 import "."
 
@@ -15,7 +16,19 @@ Item {
     readonly property int dockPadH:     5   // left/right padding inside pill
     readonly property int dockPadV:     0   // top/bottom padding inside pill
     readonly property int iconSpacing:  0
-    readonly property int floatMargin:  4   // gap between pill bottom and screen edge
+    readonly property real floatMargin: 4 * (1 - root.flushT)   // gap between pill bottom and screen edge
+
+    // ── The bar's style, worn by the dock ─────────────────────────
+    // Ahaan, 2026-12-24: "make my dock match the bar automatically". Islands is
+    // the two pills this had; full is one, with a line between the apps and the
+    // Downloads drawer; compact is that one standing on the screen's edge, its
+    // sides curving out into it ("make the edges smooth, not abrupt cuts").
+    readonly property bool joined: UiConfig.barStyle === "full" || UiConfig.barStyle === "compact"
+    // MacShell.qml says when the dock is standing on the edge: not while it flies
+    // to another one, and not beside a side bar, where the edge is the bar's.
+    property bool grounded: true
+    property real flushT: UiConfig.barStyle === "compact" && root.grounded ? 1 : 0
+    Behavior on flushT { NumberAnimation { duration: 140; easing.type: Easing.OutCubic } }
 
     // ── Which way the dock faces ──────────────────────────────────
     // Not an edge name but an angle, because the dock TURNS between edges
@@ -680,7 +693,10 @@ Item {
     // covers it. The two pills are centred as a GROUP, so the main pill sits
     // _shift back from the centre.
     readonly property var  miniWidgets: ["downloads"]
-    readonly property real miniGap:     1.5 // three physical px at this panel's 2x (tried 8, 3, 1, 0.5, 1 on 2026-10-29); the two read as two pills
+    // Joined, the two rows' end paddings overlap, for 22 px from the last app to
+    // the drawer with the line in the middle: icons are 8 apart, and without the
+    // overlap it was 28 ("too much of a gap").
+    readonly property real miniGap:     root.joined ? -6 : 1.5 // three physical px at this panel's 2x (tried 8, 3, 1, 0.5, 1 on 2026-10-29); the two read as two pills
     readonly property real miniRowW:    root.dockPadH * 2 + root.miniWidgets.length * (root.baseIconSize + 8)
     readonly property real miniLen:     root.miniRowW + root.dockPadH * 2
     readonly property real _shift:      (root.miniGap + root.miniLen) / 2
@@ -706,10 +722,60 @@ Item {
     readonly property point _pillC: root._at(-root._shift, root.thickness / 2 - root.floatMargin - root.pillHeight / 2)
 
     // ── Frosted glass background ──────────────────────────────────
+    // Compact: the pill as one outline, whose lower corners turn from round to
+    // flared as it comes down (flushT). The flare ends level with the edge and
+    // one stroke below it, so the line thins away to nothing there; ended on the
+    // edge it was a 2 px stub. The flares are outside this item, so they take no
+    // clicks.
+    Item {
+        id: standing
+        readonly property point c: root._at(0, root.thickness / 2 - root.floatMargin - root.pillHeight / 2)
+        visible: root.flushT > 0
+        width:  root.groupLen
+        height: root.pillHeight
+        x: c.x - width  / 2
+        y: c.y - height / 2
+        // The screen's edge is under it; on the right that is half a turn round.
+        rotation: root.angle + (root.side < 0 ? 180 : 0)
+
+        readonly property string outline: {
+            const w = width, h = height, t = root.flushT
+            const b = Theme.cardBorder / 2, k = Theme.cardRadius - b
+            const f = Math.max(0, 2 * t - 1) * Theme.cardRadius   // flare
+            const c = Math.max(0, 1 - 2 * t) * k                  // still round
+            const y = h - b + 2 * b * Math.min(1, 2 * t)
+            const e = f > 0 ? -f : c, q = Math.max(f, c), turn = f > 0 ? 0 : 1
+            const arc = (rad, sweep, px, py) => rad > 0 ? `A${rad} ${rad} 0 0 ${sweep} ${px} ${py}` : ""
+            return `M${b + e} ${y}` + arc(q, turn, b, y - q)
+                 + `L${b} ${b + k}` + arc(k, 1, b + k, b)
+                 + `L${w - b - k} ${b}` + arc(k, 1, w - b, b + k)
+                 + `L${w - b} ${y - q}` + arc(q, turn, w - b - e, y)
+        }
+        Shape {
+            anchors.fill: parent
+            preferredRendererType: Shape.CurveRenderer
+            ShapePath {
+                strokeWidth: -1
+                fillColor: pill.color
+                PathSvg { path: standing.outline + "Z" }
+            }
+            ShapePath {
+                fillColor: "transparent"
+                strokeColor: pill.border.color
+                strokeWidth: Theme.cardBorder
+                capStyle: ShapePath.FlatCap
+                joinStyle: ShapePath.RoundJoin
+                PathSvg { path: standing.outline }
+            }
+        }
+    }
+
     Rectangle {
         id: pill
+        readonly property point c: root.joined ? standing.c : root._pillC
+        visible: root.flushT === 0
         // Always a horizontal pill, turned by `angle` about its centre.
-        width:  root.len
+        width:  root.joined ? root.groupLen : root.len
         height: root.pillHeight
         // Theme.cardRadius, not a stadium: the dock was the one surface on this
         // desktop drawn as a full pill (pillHeight / 2 = 27 on the 54px body).
@@ -719,8 +785,8 @@ Item {
         // Island note). One token, so a retune moves them together.
         radius: Theme.cardRadius
         rotation: root.angle
-        x: root._pillC.x - width  / 2
-        y: root._pillC.y - height / 2
+        x: c.x - width  / 2
+        y: c.y - height / 2
 
         // The settings card's surface, token for token — Theme.bg, the 2px
         // Theme.line edge, Theme.cardRadius — so the dock reads as the same
@@ -735,12 +801,28 @@ Item {
         // asked for the bar's quieter edge here too. Same reasoning — the
         // dock is always-on chrome, and Theme.line is the focused window's
         // colour. The pin toast below keeps Theme.line; it is transient.
-        color:        Theme.bg
+        // And the ground is the bar's, not the card's, since 2026-12-24.
+        color:        Theme.alpha(Theme.bg, Theme.barGround)
         border.color: Theme.barLine
         border.width: Theme.cardBorder
 
         Behavior on color        { ColorAnimation { duration: 600; easing.type: Easing.InOutCubic } }
         Behavior on border.color { ColorAnimation { duration: 600; easing.type: Easing.InOutCubic } }
+    }
+
+    // Between the apps and the Downloads drawer, in the dock's own edge: same
+    // colour, same 2 px.
+    Rectangle {
+        readonly property point c: root._at((root._mainOrigin + root.rowWidth + root._miniOrigin) / 2,
+                                            root.thickness / 2 - root.floatMargin - root.pillHeight / 2)
+        visible: root.joined
+        width:  Theme.cardBorder
+        height: root.baseIconSize * 0.75
+        radius: width / 2
+        x: c.x - width  / 2
+        y: c.y - height / 2
+        rotation: root.angle
+        color: pill.border.color
     }
 
     // ── Icon row ──────────────────────────────────────────────────
@@ -806,9 +888,11 @@ Item {
     }
 
     // ── Mini-dock pill and its widgets ────────────────────────────
-    // The main pill's surface exactly (see `pill` above for every token).
+    // The main pill's surface exactly (see `pill` above for every token). Only
+    // with the bar in islands; otherwise the widgets are on the main one.
     Rectangle {
         id: miniPill
+        visible: !root.joined
         readonly property point c: root._at(root._miniC, root.thickness / 2 - root.floatMargin - root.pillHeight / 2)
         width:  root.miniLen
         height: root.pillHeight
@@ -816,7 +900,7 @@ Item {
         rotation: root.angle
         x: c.x - width  / 2
         y: c.y - height / 2
-        color:        Theme.bg
+        color:        Theme.alpha(Theme.bg, Theme.barGround)
         border.color: Theme.barLine
         border.width: Theme.cardBorder
         Behavior on color        { ColorAnimation { duration: 600; easing.type: Easing.InOutCubic } }
