@@ -93,6 +93,9 @@ man-pages
 obsidian-icon-theme
 openai-codex
 opencode                  # EVE's free models, for when Claude is out of usage
+poppler-glib              # docview reads PDFs with it. No row of its own in apps.txt:
+                          #   3 MB, and other packages pull it in anyway
+qt6-webengine             # docview's HTML view (its row in apps.txt, 284 MB)
 r
 steam                     # multilib; phase_packages enables that repo first
 syntax-highlighting
@@ -100,6 +103,7 @@ tailscale                 # not enabled here either; the bar's Tailscale panel
                           #   starts it and logs you in (tailscale-login.sh)
 uv
 virtiofsd
+webkit2gtk-4.1            # allwrite does not start without it (its row in apps.txt)
 wayvnc                    # screen sharing over Tailscale: hyprland.lua starts
                           #   wayvnc-tailscale.sh at login, and without this it
                           #   loops on "command not found". Was in no list until

@@ -1268,6 +1268,24 @@ phase_tools() {
         try_tool "agy" "curl -fsSL https://antigravity.google/cli/install.sh | bash"
     fi
 
+    # Ahaan's own apps that publish releases (2026-12-25). Each repo's install.sh, read
+    # that day: no sudo, checksum verified, puts the program in ~/.local/bin and writes
+    # its launcher and icon. Before the sweep below, which would otherwise delete the
+    # launchers the mirror carries for them. No --default: mimeapps.list already opens
+    # PDF and HTML in docview and Markdown in allwrite, and with one left out the opener
+    # falls through to the next app for that type. The libraries they need are in
+    # 40-apps.txt.
+    local own
+    for own in docview easycalc allwrite; do
+        if is_excluded "$own"; then
+            skip "$own left out at your request"
+        elif [ -x "$HOME/.local/bin/$own" ] || have "$own"; then
+            skip "$own already installed"
+        else
+            try_tool "$own" "curl -fsSL https://raw.githubusercontent.com/ahaan-shah/$own/main/install.sh | sh"
+        fi
+    done
+
     # Launcher entries that travelled without their program. wwrite, magpie,
     # opentern, spotsie and herdr-app are built from Ahaan's own repos and are
     # in no package and no mirror, so here each would be a launcher row that

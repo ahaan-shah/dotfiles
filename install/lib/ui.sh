@@ -550,7 +550,7 @@ build_steps() {
             case "$w" in
                 *.desktop) ;;
                 org.*) gets=$((gets + 300)) ;;         # the first Flatpak brings its runtime
-                claude-code|agy|kaggle|herdr) gets=$((gets + 20)) ;;
+                claude-code|agy|kaggle|herdr|docview|easycalc|allwrite) gets=$((gets + 20)) ;;
                 *) case "$aur" in *" $w "*) apps=$((apps + 55)) ;; *) apps=$((apps + 9)) ;; esac ;;
             esac
         done

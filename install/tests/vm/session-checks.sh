@@ -55,7 +55,7 @@ while IFS= read -r line; do
     for p in ${line#*=}; do
         case "$p" in
             claude-code) have='command -v claude' ;;
-            kaggle|herdr|agy) have="command -v $p" ;;
+            kaggle|herdr|agy|docview|easycalc|allwrite) have="command -v $p" ;;
             org.*) have="flatpak list --app --columns=application | grep $p" ;;
             *.desktop) have="ls ~/.local/share/applications/$p" ;;
             *) have="pacman -Q $p" ;;

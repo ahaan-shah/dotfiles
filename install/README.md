@@ -58,7 +58,7 @@ the current desktop: the one line clones whatever is on GitHub.
 | `configs` | Deploys config directories into `~/.config`, backing up anything it overwrites. Marks the launchers **and the extensionless agent collectors** executable |
 | `hardware` | Detects this machine and writes `~/.config/scripts/hardware.env` |
 | `nvidia` | Only where there is an NVIDIA dGPU: PRIME offload, or a documented refusal |
-| `tools` | What pacman does not carry: what you kept of Claude Code, the Flathub apps, `kaggle`, TinyTeX, herdr, `agy` (Gemini) |
+| `tools` | What pacman does not carry: what you kept of Claude Code, the Flathub apps, `kaggle`, TinyTeX, herdr, `agy` (Gemini), and your own `docview`, `easycalc` and `allwrite` from their GitHub releases |
 | `eve` | Deploys `jarvis/` to `~/.config/jarvis`, makes `~/EVE`, runs the policy selftest |
 | `apps` | voxtype model + config, Spotify Wayland flag, battery cap preference, login shell |
 | `usersystemd` | User units, enables the battery watchdog timer and voxtype |

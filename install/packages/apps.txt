@@ -3,8 +3,9 @@
 #     What it is called = what it is made of
 #
 # What it is made of are names from 40-apps.txt, 50-aur.txt and 70-flatpak.txt, a
-# download of the tools phase (claude-code, agy, kaggle, herdr), or a web app's
-# launcher from webapps/applications. Unchecking the row leaves all of it out.
+# download of the tools phase (claude-code, agy, kaggle, herdr, docview, easycalc,
+# allwrite), or a web app's launcher from webapps/applications. Unchecking the row
+# leaves all of it out.
 #
 # Ahaan, 2026-12-24: "who cares whether its pacman or webapp, i just want the app", and
 # "all the auto setup stuff that would be useful to have i just wanna have". So this is
@@ -15,6 +16,7 @@
 # A web app needs no line. One that is not named here is listed under its launcher's own
 # Name; the ones below only read better this way ("Drive", "chess").
 
+Allwrite      = allwrite webkit2gtk-4.1    # it draws in WebKitGTK
 Brave         = brave-bin
 Camera        = snapshot
 Chess         = chess.desktop
@@ -22,6 +24,8 @@ Claude Code   = claude-code
 Codex         = openai-codex
 Discord       = discord
 Disks         = gnome-disk-utility
+Docview       = docview qt6-webengine      # which it opens HTML files with
+Easycalc      = easycalc
 Gemini        = agy
 Go            = go
 Google Drive  = gdrive.desktop
