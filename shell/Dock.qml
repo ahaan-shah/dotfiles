@@ -806,8 +806,7 @@ Item {
         border.color: Theme.barLine
         border.width: Theme.cardBorder
 
-        Behavior on color        { ColorAnimation { duration: 600; easing.type: Easing.InOutCubic } }
-        Behavior on border.color { ColorAnimation { duration: 600; easing.type: Easing.InOutCubic } }
+        // No Behavior on the colours: WalColors glides them (2026-12-25).
     }
 
     // Between the apps and the Downloads drawer, in the dock's own edge: same
@@ -903,8 +902,6 @@ Item {
         color:        Theme.alpha(Theme.bg, Theme.barGround)
         border.color: Theme.barLine
         border.width: Theme.cardBorder
-        Behavior on color        { ColorAnimation { duration: 600; easing.type: Easing.InOutCubic } }
-        Behavior on border.color { ColorAnimation { duration: 600; easing.type: Easing.InOutCubic } }
     }
 
     Item {

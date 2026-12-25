@@ -63,6 +63,36 @@ printf '%s\n' "$WALLPAPER_PATH" >"$tmp" && mv "$tmp" "$STATE"
 # which is cheaper than the bug report.
 pkill -x hyprpaper 2>/dev/null
 
+# ── the colours, worked out while the picture loads ──────────────────────
+# The shell starts the fade and its colours in one tick (Ahaan, 2026-12-25: "make
+# both happen together smoothly"), so both have to be ready first. wal takes up to
+# 0.56 s on an image it has not seen and 0.07 once the scheme is cached, so this
+# run only fills the cache: PYWAL_CACHE_DIR is a scratch directory whose schemes/
+# is the real one, and nothing on screen reads the rest.
+#
+# PALETTE_SH: see the note at the end of this file.
+PALETTE_SH="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../scripts" 2>/dev/null && pwd)/palette.sh"
+RUN="${XDG_RUNTIME_DIR:-/tmp}"
+if [ -x "$PALETTE_SH" ] && [ "$("$PALETTE_SH" current)" = pywal ]; then
+    warm="$RUN/hyprahaan-wal-warm"
+    mkdir -p "$HOME/.cache/wal/schemes" "$warm"
+    ln -sfn "$HOME/.cache/wal/schemes" "$warm/schemes"
+    PYWAL_CACHE_DIR="$warm" wal -n -q -s -t -e -i "$WALLPAPER_PATH" >/dev/null 2>&1
+fi
+
+# Then wait for the picture: Wallpaper.qml writes its path here once decoded, and
+# holds the fade until the colours below arrive.
+#
+# The limit is for when that never comes: no shell running, or a picture that
+# failed to load. The colours still change, just later.
+LOADED="$RUN/hyprahaan-wallpaper-loaded"
+for _ in $(seq 100); do
+    # Another one was picked meanwhile; its own run does the colours.
+    [ "$(cat "$STATE" 2>/dev/null)" = "$WALLPAPER_PATH" ] || exit 0
+    [ "$(cat "$LOADED" 2>/dev/null)" = "$WALLPAPER_PATH" ] && break
+    sleep 0.02
+done
+
 # ── and the colours ──────────────────────────────────────────────────────
 # Resolved BESIDE this script rather than at a fixed path, the same rule as
 # Settings.qml's scriptDir — from ~/.config/shell that is ~/.config/scripts,
@@ -71,7 +101,6 @@ pkill -x hyprpaper 2>/dev/null
 #
 # palette.sh decides what a new wallpaper means: under the "pywal" palette the
 # colours are re-derived from this image, under any chosen palette they stand.
-PALETTE_SH="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../scripts" 2>/dev/null && pwd)/palette.sh"
 if [ -x "$PALETTE_SH" ]; then
     "$PALETTE_SH" wallpaper-changed "$WALLPAPER_PATH"
 else

@@ -2993,7 +2993,7 @@ Scope {
                   : root.barVert ? 4 : 0
         bottomPadding: root.barVert && !inkCell ? 4 : 0
         color: (hoverable && hover.hovered) ? hoverColor : baseColor
-        Behavior on color { ColorAnimation { duration: 200; easing.type: Easing.InOutQuad } }
+        Behavior on color { enabled: !WalColors.easing; ColorAnimation { duration: 200; easing.type: Easing.InOutQuad } }
 
         HoverHandler { id: hover }
         MouseArea {
@@ -5089,7 +5089,7 @@ Scope {
                             font.pixelSize: root.fontSize
                             color: vox.voxState === "recording" ? root.colCritical
                                                                 : root.col9
-                            Behavior on color { ColorAnimation { duration: 200 } }
+                            Behavior on color { enabled: !WalColors.easing; ColorAnimation { duration: 200 } }
                         }
 
                         Repeater {
@@ -5101,7 +5101,7 @@ Scope {
                                 height: vox.barHeight(index)
                                 color: vox.voxState === "recording" ? root.colCritical
                                                                     : root.col9
-                                Behavior on color { ColorAnimation { duration: 200 } }
+                                Behavior on color { enabled: !WalColors.easing; ColorAnimation { duration: 200 } }
                             }
                         }
                     }
@@ -5585,7 +5585,7 @@ Scope {
                             color: grpHover.hovered ? Qt.rgba(1, 1, 1, 0.2) : root.alpha(root.colFg, 0.2)
                             styleColor: grpHover.hovered ? Qt.rgba(1, 1, 1, 0.5) : Qt.rgba(0, 0, 0, 0.7)
                             style: Text.Outline
-                            Behavior on color { ColorAnimation { duration: 300 } }
+                            Behavior on color { enabled: !WalColors.easing; ColorAnimation { duration: 300 } }
                         }
                     }
                 }

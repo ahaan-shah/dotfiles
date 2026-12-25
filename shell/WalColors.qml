@@ -80,7 +80,12 @@ QtObject {
         id: watchRestartTimer
         interval: 300
         repeat: false
-        onTriggered: watchProc.running = true
+        // And read once more: a change inside these 300 ms had no watch on it.
+        onTriggered: {
+            watchProc.running = true
+            root._buf = ""
+            readProc.running = true
+        }
     }
 
     // The mouse cursor wears the palette too, and it is picture files the
@@ -92,31 +97,81 @@ QtObject {
             "exec ~/.config/scripts/palette.sh cursor </dev/null >/dev/null 2>&1"])
     }
 
+    // ── The change itself: a glide, in step with the wallpaper ────────────
+    // Until 2026-12-25 the new colours were assigned at once, a snap beside the
+    // wallpaper's fade (Ahaan: "make both happen together smoothly").
+    // Wallpaper.qml starts its fade on wallpaperChanged, in the same tick as this
+    // starts, and takes its length and curve from here.
+    readonly property int easeMs: 600
+
+    // The picture the colours in force were made from. Set before the glide.
+    property string wallpaper: ""
+
+    // True while gliding. A `Behavior on color` must be off meanwhile: this sets
+    // the colour ~30 times, and a Behavior restarts its own ease at each one, so
+    // it hardly moves until the end and then trails behind everything else.
+    readonly property bool easing: ease.running
+
+    readonly property var _keys: ["background", "foreground"].concat(
+        Array.from({ length: 16 }, (_, i) => "color" + i))
+    property bool _loaded: false
+    property var _from: ({})
+    property var _to: ({})
+
+    // Steps, not every frame: each one re-evaluates every colour in the shell,
+    // and at 120 Hz half of that is invisible.
+    property real _t: 0
+    readonly property int _step: Math.round(_t * 32)
+    on_StepChanged: if (ease.running) root._mix(root._step / 32)
+
+    property var _ease: NumberAnimation {
+        id: ease
+        target: root; property: "_t"
+        from: 0; to: 1
+        duration: root.easeMs
+        easing.type: Easing.InOutSine
+        onFinished: root._mix(1)
+    }
+
+    function _mix(t) {
+        for (const k of root._keys) {
+            const a = root._from[k], b = root._to[k]
+            if (a === b) continue
+            if (t >= 1) { root[k] = b; continue }
+            // Strings of "#rrggbb" on purpose: some readers slice them.
+            let s = "#"
+            for (let i = 1; i < 7; i += 2) {
+                const x = parseInt(a.slice(i, i + 2), 16), y = parseInt(b.slice(i, i + 2), 16)
+                s += Math.round(x + (y - x) * t).toString(16).padStart(2, "0")
+            }
+            root[k] = s
+        }
+    }
+
     function _parse(raw) {
         try {
             const j = JSON.parse(raw)
             const c = j.colors || {}
             const s = j.special || {}
+            const from = {}, to = {}
+            for (const k of root._keys) {
+                from[k] = root[k]
+                to[k] = c[k] || root[k]
+            }
+            to.background = s.background || c.color0  || root.background
+            to.foreground = s.foreground || c.color15 || root.foreground
 
-            root.background = s.background || c.color0  || root.background
-            root.foreground = s.foreground || c.color15 || root.foreground
-
-            if (c.color0)  root.color0  = c.color0
-            if (c.color1)  root.color1  = c.color1
-            if (c.color2)  root.color2  = c.color2
-            if (c.color3)  root.color3  = c.color3
-            if (c.color4)  root.color4  = c.color4
-            if (c.color5)  root.color5  = c.color5
-            if (c.color6)  root.color6  = c.color6
-            if (c.color7)  root.color7  = c.color7
-            if (c.color8)  root.color8  = c.color8
-            if (c.color9)  root.color9  = c.color9
-            if (c.color10) root.color10 = c.color10
-            if (c.color11) root.color11 = c.color11
-            if (c.color12) root.color12 = c.color12
-            if (c.color13) root.color13 = c.color13
-            if (c.color14) root.color14 = c.color14
-            if (c.color15) root.color15 = c.color15
+            // Already heading there: the file is read twice per change.
+            if (!root._keys.every(k => to[k] === (ease.running ? root._to[k] : root[k]))) {
+                ease.stop()
+                root._from = from
+                root._to = to
+                // The first read is the shell starting: nothing to glide from.
+                if (root._loaded) ease.start()
+                else root._mix(1)
+            }
+            root._loaded = true
+            root.wallpaper = j.wallpaper || ""
         } catch (e) {
             console.warn("WalColors: failed to parse colors.json:", e)
         }

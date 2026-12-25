@@ -51,13 +51,16 @@ without `/etc/arch-release`.
 | `shell/` | **Everything you look at**, one Quickshell instance: `shell.qml` instantiates `Bar.qml` (bar, panels, island, notifications, OSD), `MacShell.qml` (dock, Alt-Tab, wallpaper) and `Launcher.qml` (apps, files, clipboard, emoji, calculator, settings menu) | `~/.config/shell/` |
 | `lockscreen/` | `WlSessionLock` app, spawned per lock, not a daemon | `~/.config/lockscreen/` |
 | `jarvis/` | EVE, the assistant: Claude Code in a popup (`chat.py`, `broker.py`, `policy.py`) | `~/.config/jarvis/` |
-| `scripts/` | The glue every keybind and panel button shells out to; `palettes/` holds the 23 colour schemes; `ui.conf`, `window.conf`, `keybinds.conf` are user preferences | `~/.config/scripts/` |
+| `scripts/` | The glue every keybind and panel button shells out to; `palettes/` holds the 31 colour schemes; `ui.conf`, `window.conf`, `keybinds.conf` are user preferences | `~/.config/scripts/` |
 | `install/` | The installer: `bootstrap.sh` (the one line), `install.sh` (phases), `packages/*.txt` (manifests), `system/` (`/etc` files), `templates/` (pywal templates, small configs), `AGENTS.md` (a full install, step by step, for an agent) | — |
 | `kitty/ cava/ btop/ fastfetch/ nvim/ gtk-*/ starship/ …` | Ordinary app configs, independent of everything else | `~/.config/<name>/` |
 | `shellrc/` | `.zshrc`, `.bashrc`, `.vimrc` | `~/` |
 | `webapps/` | `chromium --app=` launchers and their icons | `~/.local/share/applications/`, `~/.local/share/icons/webapps/` |
-| `wallpapers/` | Wallpapers, flat and per-palette subfolders | `~/Pictures/wallpapers/` |
-| `state/` | The source machine's chosen wallpaper and dock pins, used as first-run defaults | read by the installer |
+| `state/` | The source machine's dock pins, used as first-run defaults | read by the installer |
+
+No wallpapers are shipped. The installer makes `~/Pictures/wallpapers/` with one
+empty folder per palette and starts on a named palette's colours; the user adds
+their own images, at the top or in a palette's folder.
 
 `install/README.md` documents every phase in depth. Read it before doing
 anything non-obvious with the installer.
@@ -542,11 +545,11 @@ The most common ask. Needs Hyprland 0.57+ and Quickshell 0.3.
 
    ```sh
    mkdir -p ~/.config/wal/templates && cp ~/src/hyprahaan/install/templates/wal/* ~/.config/wal/templates/
-   cp -a ~/src/hyprahaan/wallpapers ~/Pictures/wallpapers      # or use their own
-   mkdir -p ~/.local/state/hyprahaan
+   ~/.config/scripts/palette.sh apply tokyo-night   # `palette.sh list` shows them all
+   # Or, with an image of their own (this repo ships none), colours from it:
+   mkdir -p ~/Pictures/wallpapers ~/.local/state/hyprahaan
    echo "$HOME/Pictures/wallpapers/<image>" > ~/.local/state/hyprahaan/wallpaper
    wal -i "$(cat ~/.local/state/hyprahaan/wallpaper)" -n -q
-   ~/.config/scripts/palette.sh apply tokyo-night   # optional; `palette.sh list` shows them
    ```
 
 4. **Start it** from their Hyprland config (Lua syntax for 0.55+):

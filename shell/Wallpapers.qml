@@ -2,7 +2,6 @@ pragma Singleton
 
 import QtQuick
 import Quickshell
-import Quickshell.Io
 
 // Setting the wallpaper. One call, and it is a shell-out.
 //
@@ -29,9 +28,11 @@ QtObject {
     id: root
 
     function apply(path) {
-        applyProc.command = [Quickshell.shellPath("apply-wallpaper.sh"), path]
-        applyProc.running = true
+        // Detached, one run per pick. As a single Process, a pick made while the
+        // last one was still running was dropped, and since 2026-12-25 the script
+        // waits for the fade, so that would be most quick picks.
+        Quickshell.execDetached(["setsid", "sh", "-c",
+            'exec "$0" "$1" </dev/null >/dev/null 2>&1',
+            Quickshell.shellPath("apply-wallpaper.sh"), path])
     }
-
-    property var applyProc: Process { id: applyProc; running: false }
 }

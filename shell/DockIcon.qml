@@ -494,7 +494,7 @@ Item {
         x: root.width  / 2 + root.nx * off - width  / 2
         y: root.height / 2 + root.ny * off - height / 2
         Behavior on width { NumberAnimation { duration: Theme.motion; easing.type: Easing.OutCubic } }
-        Behavior on color { ColorAnimation { duration: 150 } }
+        Behavior on color { enabled: !WalColors.easing; ColorAnimation { duration: 150 } }
     }
 
     // ── Mouse ─────────────────────────────────────────────────────

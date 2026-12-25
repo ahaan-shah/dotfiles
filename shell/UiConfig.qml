@@ -72,6 +72,8 @@ QtObject {
     // "compact" (2026-12-15: that strip flush with the screen's edge), and
     // "on" to hide the bar until the pointer reaches its edge.
     property string barStyle: "islands"
+    // Only Wallpaper.qml reads it: "pywal" means a new wallpaper brings colours.
+    property string palette: "pywal"
     property string barAutohide: "off"
     // Spaces (Settings -> Setup -> Spaces, 2026-12-22): "on" gives the arch
     // button the spaces drawer. Off by default, and off is the desktop as it
@@ -221,6 +223,7 @@ QtObject {
             "BAR_POSITION":     "barPosition",
             "BAR_HIDDEN":       "barHidden",
             "BAR_STYLE":        "barStyle",
+            "PALETTE":          "palette",
             "BAR_AUTOHIDE":     "barAutohide",
             "SPACES_ENABLED":   "spacesEnabled",
             "AI_ENABLED":       "aiEnabled",

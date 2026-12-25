@@ -42,11 +42,11 @@ PanelWindow {
 
     readonly property string url: win.path === "" ? "" : "file://" + win.path
 
-    // How long a change takes. hyprpaper could only cut; this is the one thing
-    // the move ADDS rather than deletes, and it is state changing rather than
-    // navigation — the distinction Theme.qml draws for the settings card, on
-    // the other side of which a fade is right.
-    readonly property int fadeMs: 420
+    // How long a change takes: the colours' own length, since the two run together.
+    // hyprpaper could only cut; 420 ms read as a flicker over a whole screen, and
+    // 800 as slow (Ahaan, 2026-12-25). Coming up from black at startup keeps 420.
+    readonly property int fadeMs: WalColors.easeMs
+    readonly property int firstFadeMs: 420
 
     anchors { top: true; left: true; right: true; bottom: true }
 
@@ -80,14 +80,14 @@ PanelWindow {
     Item { id: nothing; width: 0; height: 0 }
 
     // ── the two images ────────────────────────────────────────────────────
-    // A double buffer, so a change never shows a half-decoded image. The
-    // incoming one loads underneath at opacity 0 and the pair crossfade only
-    // once it reports Ready; whichever ends up behind is then freed.
+    // A double buffer, so a change never shows a half-decoded image. The incoming
+    // one decodes unseen, then fades in ON TOP of the outgoing one, which stays
+    // fully opaque underneath until it is covered, and is then freed.
     //
-    // `_frontIsA` is the whole state machine: both opacities are bound to it,
-    // so flipping it IS the crossfade and there is no animation to drive by
-    // hand, nothing to cancel when a second change arrives mid-fade, and no
-    // way for the two images to end up both visible or both hidden.
+    // Only the top one moves, and that is the point. Until 2026-12-25 both faded,
+    // one out and one in, and two half-transparent images over a black window let
+    // a quarter of the black through at the midpoint: every change dipped dark
+    // and came back (Ahaan: "right now its so trash").
     property bool _frontIsA: true
 
     Image {
@@ -134,19 +134,16 @@ PanelWindow {
         // before the decode — deliberately not done here.
         sourceSize.width:  Math.round(win.screen.width  * win.screen.devicePixelRatio)
         sourceSize.height: Math.round(win.screen.height * win.screen.devicePixelRatio)
-        // Synchronous, and only this one: it holds the FIRST wallpaper, and a
-        // session that comes up showing black for a beat before the desktop
-        // appears is the one moment this is visible. The lock screen's own
-        // background is synchronous for exactly this reason and records the
-        // measurement. Every later change goes through imgB, which is async so
-        // that decoding a new wallpaper never blocks the dock.
-        asynchronous: false
+        // Async, both of them. This one was synchronous until 2026-12-25, to hold
+        // the FIRST wallpaper, but the first one loads into imgB (the back). What
+        // it held was every SECOND change, decoded on the GUI thread, so the whole
+        // shell froze right before the fade.
+        asynchronous: true
         // Neither image is cached: they are the two largest pixmaps this
         // process ever holds, and a cache would keep every wallpaper tried
         // during a session resident for the life of the shell.
         cache: false
-        opacity: win._frontIsA ? 1 : 0
-        Behavior on opacity { NumberAnimation { duration: win.fadeMs; easing.type: Easing.InOutQuad } }
+        z: win._frontIsA ? 1 : 0
         onStatusChanged: win._arrived(imgA)
     }
 
@@ -159,8 +156,7 @@ PanelWindow {
         sourceSize.height: Math.round(win.screen.height * win.screen.devicePixelRatio)
         asynchronous: true
         cache: false
-        opacity: win._frontIsA ? 0 : 1
-        Behavior on opacity { NumberAnimation { duration: win.fadeMs; easing.type: Easing.InOutQuad } }
+        z: win._frontIsA ? 0 : 1
         onStatusChanged: win._arrived(imgB)
     }
 
@@ -170,34 +166,113 @@ PanelWindow {
 
     function _load() {
         if (win.url === "") return
+        // Mid-fade both images are on screen, so neither can take a new source.
+        // _settle() calls back here for whatever was picked last.
+        if (fade.running) return
         // Already showing it — a re-save of the state file with the same path
         // must not cost a decode and a fade. This is not hypothetical: every
         // palette change under "pywal" rewrites nothing here, but a wallpaper
         // re-applied from finder (choosing the one already up) writes the same
         // path back.
         const front = win._frontIsA ? imgA : imgB
-        if (front.source == win.url) return
+        if (front.source == win.url) {
+            // Picked something else and came back before it decoded.
+            win._back.source = ""
+            return
+        }
         win._back.source = win.url
     }
 
     // Ready on the image that is currently BEHIND means the incoming wallpaper
-    // is fully decoded, which is the only moment it is safe to show. Flipping
-    // the flag crossfades both images at once.
+    // is fully decoded, which is the only moment it is safe to show.
+    //
+    // Under the pywal palette it then waits for its colours, so the fade and the
+    // shell's glide start in the same tick (2026-12-25). apply-wallpaper.sh has
+    // worked them out meanwhile and holds them until this writes the path, so
+    // neither side can go first and the wait is wal's 0.07 s on a cached scheme.
+    // If they never come, the picture goes alone after 1.5 s.
+    property string _announced: ""
+
     function _arrived(img) {
-        if (img.status !== Image.Ready) return
-        if (img !== win._back || img.source != win.url) return
-        win._frontIsA = !win._frontIsA
-        freeTimer.restart()
+        if (img !== win._back || !win._decoded()) return
+        if (win._announced !== win.path) {
+            win._announced = win.path
+            Quickshell.execDetached(["sh", "-c",
+                'printf "%s\\n" "$1" > "${XDG_RUNTIME_DIR:-/tmp}/hyprahaan-wallpaper-loaded"',
+                "sh", win.path])
+        }
+        const first = (win._frontIsA ? imgA : imgB).source == ""
+        if (first || UiConfig.palette !== "pywal" || WalColors.wallpaper === win.path)
+            win._start(first)
+        else
+            holdTimer.restart()
     }
 
-    // Free the outgoing image once the fade has finished. Clearing `source`
-    // with cache:false is what actually releases the pixmap, and it must not
-    // happen before the fade ends or the old wallpaper vanishes mid-crossfade,
-    // showing the black ground through it.
+    function _decoded() {
+        return win._back.status === Image.Ready && win._back.source == win.url && !fade.running
+    }
+
+    // It goes to opacity 0 BEFORE the flip lifts it to the top, or it shows for a
+    // frame.
+    function _start(first) {
+        const img = win._back
+        holdTimer.stop()
+        win._announced = ""
+        img.opacity = 0
+        win._frontIsA = !win._frontIsA
+        fade.target = img
+        fade.duration = first ? win.firstFadeMs : win.fadeMs
+        fade.start()
+        settleTimer.restart()
+    }
+
+    Connections {
+        target: WalColors
+        function onWallpaperChanged() {
+            if (WalColors.wallpaper === win.path && win._decoded()) win._start(false)
+        }
+    }
+
     Timer {
-        id: freeTimer
-        interval: win.fadeMs + 80
-        onTriggered: win._back.source = ""
+        id: holdTimer
+        interval: 1500
+        onTriggered: if (win._decoded()) win._start(false)
+    }
+
+    // Freeing the outgoing image waits for the end: it is what shows through until
+    // then. Clearing `source` with cache:false is what releases the pixmap.
+    //
+    // OpacityAnimator and not NumberAnimation: it runs on the render thread. Under
+    // the pywal palette the colours glide during the fade, and the bar, dock and
+    // launcher all repaint on the GUI thread; a NumberAnimation would stutter
+    // with them.
+    OpacityAnimator {
+        id: fade
+        from: 0
+        to: 1
+        easing.type: Easing.InOutSine
+        onFinished: win._settle()
+    }
+
+    function _settle() {
+        settleTimer.stop()
+        win._back.source = ""
+        win._load()
+    }
+
+    // A screen that is not being drawn (asleep, or its workspace hidden) gets no
+    // frames, so a render-thread fade never ends there, and every later pick
+    // would wait on it. Measured in a nested session, 2026-12-25. Nobody is
+    // watching such a screen, so it cuts to the end.
+    Timer {
+        id: settleTimer
+        interval: fade.duration + 300
+        onTriggered: {
+            if (!fade.running) return
+            fade.stop()
+            fade.target.opacity = 1
+            win._settle()
+        }
     }
 
     // ── where the path comes from ─────────────────────────────────────────

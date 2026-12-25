@@ -95,7 +95,7 @@ There's an assistant living in your desktop. Her name's EVE, she's Claude in a l
 
 `SUPER+Return`. This is the part where you never have to open a config file again, unless you like that. No judgment. I obviously like that.
 
-- **Theme**: 23 palettes that recolour everything live, 29 wallpapers sorted by palette, plus GTK, icons and fonts. Or pick Pywal and let your wallpaper choose the colours
+- **Theme**: 31 palettes that recolour everything live, plus GTK, icons and fonts. Or pick Pywal and let your wallpaper choose the colours. Wallpapers are yours to bring: drop them in `~/Pictures/wallpapers`, or in a palette's own folder in there
 - **Setup**: monitors, every keybind (remap them right there), window rules, bar, dock, notifications, EVE, default apps
 - **Install / Remove**: packages, AUR and web apps, fuzzy-searched
 - **Tools**: screenshots, screen recording, colour picker, OCR, voice typing
