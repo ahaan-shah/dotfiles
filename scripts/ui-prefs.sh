@@ -584,16 +584,28 @@ apply_editor() {
 # application/pdf and image/*: those belong to DEFAULT_PDF and imv. The list is
 # every web type in install/templates/mimeapps.list. Returns non-zero unless the
 # database reads back as chosen, so the caller can say so instead of claiming it.
+#
+# The file types move only while a browser holds them (2026-12-25): .html is
+# docview's here, by choice, and picking a browser for links would silently take
+# it back. A holder whose entry does not claim x-scheme-handler/http is a viewer,
+# so it keeps its files and only the links follow the menu.
 apply_browser() {
-    local d="$1"
+    local d="$1" held f viewer=0
+    local types="x-scheme-handler/http x-scheme-handler/https x-scheme-handler/chrome
+        x-scheme-handler/about x-scheme-handler/unknown"
     command -v xdg-mime >/dev/null || return 1
-    xdg-mime default "$d" \
-        x-scheme-handler/http x-scheme-handler/https x-scheme-handler/chrome \
-        x-scheme-handler/about x-scheme-handler/unknown \
-        text/html application/xhtml+xml \
-        application/x-extension-htm application/x-extension-html \
-        application/x-extension-shtml application/x-extension-xhtml \
-        application/x-extension-xht 2>/dev/null || return 1
+    held="$(xdg-mime query default text/html 2>/dev/null || true)"
+    for f in "$HOME/.local/share/applications/$held" "/usr/share/applications/$held"; do
+        [ -n "$held" ] && [ -f "$f" ] || continue
+        [ "$(grep -c '^MimeType=.*x-scheme-handler/http;' "$f" || true)" != 0 ] || viewer=1
+        break
+    done
+    [ "$viewer" = 1 ] || types="$types text/html application/xhtml+xml
+        application/x-extension-htm application/x-extension-html
+        application/x-extension-shtml application/x-extension-xhtml
+        application/x-extension-xht"
+    # shellcheck disable=SC2086 — one word per type, deliberately split
+    xdg-mime default "$d" $types 2>/dev/null || return 1
     [ "$(xdg-mime query default x-scheme-handler/https 2>/dev/null)" = "$d" ]
 }
 

@@ -124,14 +124,14 @@ sync "$HOME/.config/scripts"     "$DOTDIR/scripts"
 sync "$HOME/.config/nvim"        "$DOTDIR/nvim"
 sync "$HOME/.config/gtk-3.0"     "$DOTDIR/gtk-3.0"
 sync "$HOME/.config/gtk-4.0"     "$DOTDIR/gtk-4.0"
-# This carries the themed backgrounds too since 2026-09-19 — they moved in
-# beside Ahaan's own, one <theme>/ directory each, and he decided the mirror
-# publishes them rather than being taught to skip them. That is +37 MB and +40
-# files of omarchy's images in the public repo, MIT-licensed, with
-# wallpapers/.source naming the commit they came from. rsync -a takes the
-# subdirectories with no change needed here; the line is annotated because the
-# SIZE of what it publishes changed without the line itself changing.
-sync "$HOME/Pictures/wallpapers" "$DOTDIR/wallpapers"
+# Wallpapers are NOT mirrored since 2026-12-25 (Ahaan: a fresh machine gets the
+# setup, "but empty wallpapers and they can add their own"). The folder had just
+# gone from 89 MB to 333 with 65 images that belong to other artists. install.sh
+# makes the empty per-palette folders instead. The rm is for a mirror taken before
+# this: rsync never removes a directory it is no longer asked about. Only the
+# mirror's copy goes; ~/Pictures/wallpapers is not touched. The recorded
+# wallpaper goes with it, since it would name a picture nobody else has.
+rm -rf "${DOTDIR:?}/wallpapers" "${DOTDIR:?}/state/wallpaper"
 
 # ---------------- SINGLE FILES ----------------
 # shellrc/, not shell/ — and the rename is not cosmetic. ~/.config/shell is the
@@ -155,10 +155,8 @@ copy "$HOME/.config/mimeapps.list"    "$DOTDIR/mimeapps.list"
 
 # ---------------- WHAT THIS DESKTOP IS SHOWING ----------------
 # State, not config, but it is what "the same desktop" looks like on arrival: the
-# wallpaper up now, and the dock's pins. Both are only names and paths, scrubbed
-# below like everything else. todos, reminders, EVE's sessions and the rest of
+# dock's pins. Only names and paths, scrubbed below like everything else. todos, reminders, EVE's sessions and the rest of
 # that directory are personal data and stay here.
-copy "$HOME/.local/state/hyprahaan/wallpaper"     "$DOTDIR/state/wallpaper"
 copy "$HOME/.local/state/hyprahaan/dock-pins.json" "$DOTDIR/state/dock-pins.json"
 
 # ---------------- DESKTOP FILES ----------------

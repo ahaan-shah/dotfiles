@@ -25,11 +25,11 @@ ui_open; ui_close "Picked" "${names[@]}"
 for inst in "${!by_inst[@]}"; do
     # shellcheck disable=SC2086  # word-splitting the id list is the point
     _own_pty flatpak uninstall -y "--$inst" ${by_inst[$inst]}
-    ui_run "Removing" _read_flatpak pty "${UI_CMD[@]}" || { ui_why "That did not remove"; exit 1; }
+    ui_run "Removing" pty "${UI_CMD[@]}" || { ui_why "That did not remove"; exit 1; }
     # The -Rns of it: runtimes nothing installed needs any more. They are usually most of
     # an app's size (JASP: 3.2 GB, mostly org.kde.Platform), and leaving them is what
     # makes flatpak feel like it never gives disk back.
     _own_pty flatpak uninstall -y --unused "--$inst"
-    ui_run "Removing what only they needed" _read_flatpak pty "${UI_CMD[@]}" || { ui_why "The apps are gone, but not what they needed"; exit 1; }
+    ui_run "Removing what only they needed" pty "${UI_CMD[@]}" || { ui_why "The apps are gone, but not what they needed"; exit 1; }
 done
 ui_done "Removed"

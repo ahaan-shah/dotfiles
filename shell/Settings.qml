@@ -2851,7 +2851,7 @@ QtObject {
         var inner = root._q(root.scriptDir + "/" + script.split(" ")[0])
         const args = script.split(" ").slice(1)
         for (let i = 0; i < args.length; i++) inner += " " + root._q(args[i])
-        // The script says how it ended (scripts/term-ui.sh: ◆ or ▲), so this is only
+        // The script says how it ended (scripts/term-ui.sh: ● or ▲), so this is only
         // the wait, in its style. It added "✅ Done" of its own until 2026-12-24.
         // 130 is cancelled: nothing happened, so the window just closes.
         if (hold) inner += "; [ $? -eq 130 ] && exit 0; " +

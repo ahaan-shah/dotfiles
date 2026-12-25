@@ -676,7 +676,14 @@ phase_configs() {
     if [ "$DRY_RUN" = 0 ] && [ -f "$HOME/.config/neofetch/config.conf" ]; then
         sed -i "s#/home/[A-Za-z0-9_.-]\+/#$HOME/#g" "$HOME/.config/neofetch/config.conf"
     fi
-    deploy_dir "$DOTDIR/wallpapers"           "$HOME/Pictures/wallpapers" || true
+    # The mirror carries no wallpapers since 2026-12-25: people bring their own.
+    # One empty folder per palette, because Settings -> Wallpapers -> By palette
+    # shows exactly the folder named after the palette in force.
+    local pal_json
+    for pal_json in "$DOTDIR"/scripts/palettes/*.json; do
+        [ -f "$pal_json" ] || continue
+        run mkdir -p "$HOME/Pictures/wallpapers/$(basename "$pal_json" .json)"
+    done
 
     # Remove artefacts the mirror carries that must never reach a live config:
     # a pre-NVIDIA backup of hyprland.lua (Hyprland would not read it, but it is
@@ -1875,8 +1882,9 @@ phase_theming() {
         deploy_file "$t" "$HOME/.config/wal/templates/$(basename "$t")"
     done
 
-    # Pick a wallpaper: whatever the source machine had recorded, else the
-    # first image in the wallpapers directory. The mirror's hyprpaper.conf is
+    # Pick a wallpaper if there is one: a fresh machine has none since 2026-12-25
+    # (the else below). Otherwise whatever the source machine had recorded, for a
+    # mirror taken before that, else the first image in the wallpapers directory. The mirror's hyprpaper.conf is
     # still read as the second source — it is dormant since 2026-09-14 but a
     # mirror taken before that is the only record an older clone carries.
     local wp="" wanted
@@ -1971,8 +1979,23 @@ phase_theming() {
             fi
         fi
     else
-        warn "no wallpaper found in ~/Pictures/wallpapers — theming left at defaults"
-        warn "add an image there and run: ~/.config/shell/apply-wallpaper.sh <path>"
+        # The normal case on a fresh machine since 2026-12-25, when the mirror
+        # stopped carrying wallpapers. The desktop is black until they add one,
+        # but its colours cannot wait for that: every surface reads ~/.cache/wal.
+        # So prime it from a named palette. "pywal", which is what ui.conf ships,
+        # has no picture to read, so tokyo-night stands in. `apply` does not write
+        # ui.conf, so the first wallpaper they pick still recolours everything.
+        local pal=""
+        pal="$(sed -n 's/^PALETTE="\(.*\)"/\1/p' "$HOME/.config/scripts/ui.conf" 2>/dev/null | head -1)"
+        case "$pal" in ""|pywal) pal=tokyo-night ;; esac
+        # Same link as above, and before apply, which reloads Hyprland.
+        run ln -sfn "$HOME/.cache/wal/colors-hyprland.lua" "$HOME/.config/hypr/colors-hyprland.lua"
+        if run "$HOME/.config/scripts/palette.sh" apply "$pal"; then
+            ok "colours: $pal, until you pick a wallpaper"
+        else
+            warn "palette $pal did not apply; theming left at defaults"
+        fi
+        info "no wallpapers yet: put images in ~/Pictures/wallpapers, then Settings, Theme, Wallpapers"
     fi
 
     # GTK / cursor. Purely cosmetic, and only if the themes actually installed.
@@ -2373,15 +2396,15 @@ phase_verify() {
     # path, never from a keybind, so the bind sweep above cannot see them.
     # machine-mark.sh replaced about-system.sh on 2026-10-21 (the About sigil);
     # it reads machine-mark.jsonc and machine-mark-gpu.jsonc from beside itself.
-    # term-ui.sh is sourced by the seven install, remove and update windows, so without
-    # it all seven are a line of error (2026-12-24).
+    # term-ui.sh and the term-run.py it runs are behind the seven install, remove and
+    # update windows, so without them all seven are a line of error (2026-12-24).
     # capture-wait.sh is the one worth naming explicitly — EVERY Tools row is
     # launched through it, so one missing file takes out the whole category
     # while each tool it wraps still works from its own keybind.
     for sm in ui-prefs.sh palette.sh cursor-theme.py list-keybinds.sh keybinds.sh window-rules.sh \
               icon-index.sh machine-mark.sh \
               privileged-run.sh change-password.sh firewall.sh fingerprint.sh \
-              webapp-install.sh webapp-remove.sh term-ui.sh nightlight.sh ocr-region.sh \
+              webapp-install.sh webapp-remove.sh term-ui.sh term-run.py nightlight.sh ocr-region.sh \
               capture-wait.sh screenrecord.sh wallpapers.sh; do
         [ -x "$HOME/.config/scripts/$sm" ] || miss_sm="$miss_sm $sm"
     done

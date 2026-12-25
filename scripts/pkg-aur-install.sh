@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# pkg-aur-install.sh [--query NAME]: pkg-install.sh for the AUR, through yay. A build has
-# no percentage to show, so its step is a clock and the last line of the build.
+# pkg-aur-install.sh [--query NAME]: pkg-install.sh for the AUR, through yay. yay has
+# bars for what it downloads; a build has none, so its own output is what shows.
 set -uo pipefail
 . "$(dirname -- "${BASH_SOURCE[0]}")/term-ui.sh"
 

@@ -3,8 +3,9 @@
 # remove, update). Sourced by those scripts; run directly only by fzf, for the details
 # beside a list (the end of this file).
 #
-# The drawing is webapp-install.sh's rail of steps: ◆ the live one, ◇ an answered one,
-# ▲ a problem. The seven scripts here each had their own copy of a cyan banner, a
+# Flat, after Omarchy's windows (Ahaan, 2026-12-25: "make ours like adjacent to that",
+# "just as a guide not a rule"): a step is a heading in the accent with what it says
+# under it, ● is the end and ▲ a problem. It was webapp-install.sh's rail for a day. The seven scripts here each had their own copy of a cyan banner, a
 # 26-line fzf colour block and pacman's raw output; now they have this (Ahaan,
 # 2026-12-24: "would it make it nicer? even the install/remove and all others").
 #
@@ -19,21 +20,14 @@
 shopt -s extglob
 UI_HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 BOLD=$'\e[1m'; RESET=$'\e[0m'; DIM=$'\e[2m'; ACC=$'\e[32m'; INV=$'\e[7m'
-RAIL="  $DIM│$RESET"
+RAIL="   "
 FRAMES=(⠋ ⠙ ⠹ ⠸ ⠼ ⠴ ⠦ ⠧ ⠇ ⠏)
-UI_LOG=""; UI_PID=""; UI_KEEP=""; UI_TTY=""; UI_PTY=""; UI_ICON=""; UI_TITLE=""
+UI_LOG=""; UI_PID=""; UI_KEEP=""; UI_TTY=""; UI_ICON=""; UI_TITLE=""
 # Survives the window, unlike UI_LOG: what a failed run said, for reading afterwards.
 UI_KEPT="${XDG_CACHE_HOME:-$HOME/.cache}/term-ui.log"
 
 _ui_cleanup() {
     trap '' INT TERM HUP
-    # The window was closed with pacman going. It is under sudo and script and hears
-    # nothing of that: it went on unseen, with the database locked (measured in a sandbox,
-    # 2026-12-24). So it gets the same Ctrl+C, and time to put the lock away.
-    if [ -n "$UI_PTY" ] && [ -n "$UI_PID" ]; then
-        ( printf '\x03' >&7 ) 2>/dev/null
-        for _ in {1..60}; do _ui_alive || break; sleep 0.05; done
-    fi
     [ -z "$UI_KEEP" ] || kill "$UI_KEEP" 2>/dev/null
     [ -z "$UI_PID" ]  || kill "$UI_PID" 2>/dev/null
     [ -z "$UI_LOG" ]  || rm -f "$UI_LOG"
@@ -58,13 +52,13 @@ ui_title() { printf '\e[2J\e[H\n  %s%s%s  %s%s\n\n' "$BOLD" "$ACC" "$UI_ICON" "$
 ui_open()  { printf '\n\n\n\n\n\n\n\n\e[8A\e7'; }
 # ui_draw label [hint] [problem]
 ui_draw() {
-    printf '\e8\e[J  %s◆%s %s%s%s\n' "$ACC" "$RESET" "$BOLD" "$1" "$RESET"
+    printf '\e8\e[J  %s%s%s\n' "$BOLD$ACC" "$1" "$RESET"
     [ -z "${3:-}" ] || printf '%s %s▲%s %s\n' "$RAIL" "$ACC" "$RESET" "$3"
     [ -z "${2:-}" ] || printf '%s %s%s%s\n' "$RAIL" "$DIM" "$2" "$RESET"
 }
 # ui_close label [answer...]: the answers flow over as many lines as they need.
 ui_close() {
-    printf '\e8\e[J  %s◇ %s%s\n' "$DIM" "$1" "$RESET"; shift
+    printf '\e8\e[J  %s%s%s\n' "$BOLD$ACC" "$1" "$RESET"; shift
     ui_flow "$@"; printf '%s\n' "$RAIL"
 }
 ui_erase() { printf '\e8\e[J'; }
@@ -80,7 +74,7 @@ ui_flow() {
 }
 # The last thing on screen. Whoever opened the window waits for the key: the exit code
 # has to be out before that, because EVE reads it (jarvis/tools_desktop.py).
-ui_done() { printf '  %s◆%s %s%s%s\n' "$ACC" "$RESET" "$BOLD" "$1" "$RESET"; shift; ui_flow "$@"; }
+ui_done() { printf '  %s●%s %s%s%s\n' "$ACC" "$RESET" "$BOLD" "$1" "$RESET"; shift; ui_flow "$@"; }
 ui_fail() {
     printf '  %s▲%s %s%s%s\n' "$ACC" "$RESET" "$BOLD" "$1" "$RESET"
     [ -z "${2:-}" ] || printf '    %s%s%s\n' "$DIM" "$2" "$RESET"
@@ -275,67 +269,25 @@ ui_busy() {
     return "$rc"
 }
 
-# ui_run label reader pty|plain command...: the command's output goes to UI_LOG and
-# `reader` turns each line of it into UI_PCT (of 10000, or -1 for no bar) and UI_SAID.
-#
-# pty: the command runs under `script`, because pacman and flatpak only report how far
-# they are to a terminal. script's own output is the log, not a file it opens: as root it
-# may not open one of ours in /tmp (fs.protected_regular).
+# ui_run label pty|plain command...: the command with a bar for each package and one for
+# all of it (term-run.py, which has the why). The output is in UI_LOG after.
+# pty: the command brings its own, from _root_pty or _own_pty. script's own output is the
+# log, not a file it opens: as root it may not open one of ours in /tmp
+# (fs.protected_regular).
 # plain: for yay, which calls sudo itself. sudo's ticket is per terminal, so in a pty of
 # its own the password would be asked for again (2026-09-30).
-#
-# Ctrl+C arrives here as a key, and is typed on into the pty, so pacman stops the way it
-# does in a terminal: cleanly, lock released. Without a pty it is sent as the signal.
-# The keys are unset (intr undef) rather than signals turned off (-isig), because every
-# `read -n1` turns those back on: Ctrl+C then hit sudo, script and this at once, and the
-# window closed with pacman still going.
 ui_run() {
-    local label="$1" reader="$2" how="$3" rec rest="" rc=0 i=0 key end=$'\r' stopped="" W=44 n full empty
-    local shown=0 start=$SECONDS t over=""; shift 3
-    UI_PCT=-1; UI_SAID="getting ready"; UI_LAST=""; UI_PHASE=""; UI_ONE=1
-    [ "$how" = pty ] || end=$'\n'
-    : >"$UI_LOG"
-    stty -echo intr undef quit undef susp undef
-    exec 7> >(exec "$@" >"$UI_LOG" 2>&1)
-    UI_PID=$!; [ "$how" != pty ] || UI_PTY=1
-    exec 6<"$UI_LOG"
-    ui_open; ui_draw "$label"; printf '\e[?25l'
-    while :; do
-        _ui_alive || over=1
-        while IFS= read -r -d "$end" rec <&6; do "$reader" "$rest$rec"; rest=""; done
-        rest+="$rec"
-        [ -z "$over" ] || break
-        [ -z "$stopped" ] || UI_SAID="stopping"
-        if [ "$UI_PCT" -ge 0 ]; then
-            # Eased, or fifty small packages make it jump.
-            [ "$shown" -ge "$UI_PCT" ] || shown=$((shown + (UI_PCT - shown + 2) / 3))
-            n=$((shown * W / 10000))
-            printf -v full '%*s' "$n" ''; printf -v empty '%*s' "$((W - n))" ''
-            printf '\e8\e[1B\r%s %s%s%s%s%s%s %3d%%\e[K\n%s %s%s%s %s\e[K' "$RAIL" "$ACC" "${full// /━}" "$RESET" \
-                "$DIM" "${empty// /━}" "$RESET" "$((shown / 100))" "$RAIL" "$ACC" "${FRAMES[i++ % 10]}" "$RESET" "$UI_SAID"
-        else
-            t=$((SECONDS - start)); n=$(($(tput cols) - 8))
-            printf '\e8\e[1B\r%s %s%s%s %s  %s%d:%02d%s\e[K\n%s %s%s%s\e[K' "$RAIL" "$ACC" "${FRAMES[i++ % 10]}" "$RESET" \
-                "$UI_SAID" "$DIM" $((t / 60)) $((t % 60)) "$RESET" "$RAIL" "$DIM" "${UI_LAST:0:n}" "$RESET"
-        fi
-        if IFS= read -rsn1 -t 0.1 key; then
-            if [ "$key" = $'\x03' ]; then
-                stopped=1
-                if [ "$how" = pty ]; then ( printf '\x03' >&7 ) 2>/dev/null
-                else trap : INT; kill -INT 0; trap 'exit 130' INT; fi
-            fi
-        elif [ $? -le 128 ]; then
-            exit 130        # the window is gone
-        fi
-    done
-    exec 7>&- 6<&-
-    wait "$UI_PID" || rc=$?
-    UI_PID=""; UI_PTY=""
-    stty "$UI_TTY"; printf '\e[?25h'; ui_erase
-    [ -z "$stopped" ] || [ "$rc" = 0 ] || exit 130
+    local label="$1" how="$2" rc=0; shift 2
+    printf '  %s%s%s\n' "$BOLD$ACC" "$label" "$RESET"
+    # Ctrl+C reaches this too. A trap that does nothing keeps it here until the command
+    # has stopped; 130 is what it comes back as.
+    trap : INT
+    python3 "$UI_HERE/term-run.py" "$how" "$UI_LOG" "$@" || rc=$?
+    trap 'exit 130' INT
+    [ "$rc" != 130 ] || exit 130
+    printf '%s\n' "$RAIL"
     return "$rc"
 }
-_ui_plain() { REPLY="${1//$'\e['*([0-9;?])[A-Za-z]/}"; REPLY="${REPLY##*([[:space:]])}"; }
 _ui_clean() { sed 's/\r$//; s/.*\r//; s/\x1b\[[0-9;?]*[A-Za-z]//g' "$UI_LOG"; }
 
 # What went wrong, from the output nobody saw: the lines that say so, or the last few.
@@ -356,62 +308,7 @@ ui_why() {
     printf '\n    %sAll of it: %s%s\n' "$DIM" "${UI_KEPT/#"$HOME"/\~}" "$RESET"
 }
 
-# ── reading pacman, yay and flatpak ───────────────────────────────────────
-# pacman, line by line as recorded 2026-12-24. Downloading is the first 55%, its own checks
-# up to 60, the packages up to 92 and the hooks the rest: a kernel's are the slow part of
-# an update, so they are named.
-_read_pacman() {
-    local a b what p=100 at=-1
-    _ui_plain "$1"; REPLY="${REPLY%%*([[:space:]])}"
-    case "$REPLY" in
-        ::*Retrieving*)  UI_PHASE=get;   at=0;    UI_SAID="downloading" ;;
-        ::*Processing*)  UI_PHASE=do;    at=6000 ;;
-        ::*pre-trans*)   UI_PHASE=pre ;;
-        ::*post-trans*)  UI_PHASE=after; at=9200 ;;
-    esac
-    [[ $REPLY =~ ([0-9]+)%$ ]] && p=${BASH_REMATCH[1]}
-    if [[ $REPLY =~ ^\(\ *([0-9]+)/([0-9]+)\)\ (.*)$ ]]; then
-        a=${BASH_REMATCH[1]}; b=${BASH_REMATCH[2]}; what="${BASH_REMATCH[3]%%  *}"; what="${what%% \[*}"; what="${what%...}"
-        [ "$b" -gt 0 ] || return 0
-        case "$UI_PHASE:$what" in
-            pre:*)   UI_SAID="${what,}" ;;
-            after:*) at=$((9200 + 800 * a / b)); UI_SAID="${what,}" ;;
-            *:checking*|*:loading*) at=$((5500 + 500 * a / b)); UI_SAID="checking" ;;
-            *)       UI_PHASE=do; [ "$a" -gt 0 ] || a=1
-                     at=$((6000 + 3200 * ((a - 1) * 100 + p) / (b * 100))); UI_SAID="$what" ;;
-        esac
-    elif [ "$UI_PHASE" = get ] && [[ $REPLY == *% ]]; then
-        a=""; [[ $REPLY =~ ([0-9.]+\ +[KMG]iB/s) ]] && a="  $DIM${BASH_REMATCH[1]}$RESET"
-        # One package has no Total line, so its own counts.
-        [[ $REPLY != Total* ]] || UI_ONE=0
-        if [ "$UI_ONE" = 1 ] || [[ $REPLY == Total* ]]; then at=$((55 * p)); UI_SAID="downloading$a"; fi
-    fi
-    [ "$at" -le "$UI_PCT" ] || UI_PCT=$at
-}
-_read_yay() {
-    _ui_plain "$1"
-    [ -n "$REPLY" ] || return 0
-    UI_LAST="${REPLY##*$'\r'}"
-    case "$REPLY" in
-        "==> Making package: "*) UI_PHASE="${REPLY#*: }"; UI_PHASE="${UI_PHASE%% *}"; UI_SAID="getting $UI_PHASE" ;;
-        "==> Starting build"*)   UI_SAID="building $UI_PHASE" ;;
-        "==> Creating package"*) UI_SAID="packing $UI_PHASE" ;;
-        installing\ *...|upgrading\ *...|removing\ *...|reinstalling\ *...) UI_SAID="${REPLY%...}" ;;
-    esac
-}
-# "Installing 2/3… ████ 45%  3.2 MB/s"; with one thing to do there is no 2/3.
-_read_flatpak() {
-    local a=1 b=1 at
-    _ui_plain "$1"
-    [[ $REPLY =~ ^(Installing|Updating|Uninstalling)\ ?(([0-9]+)/([0-9]+))? ]] || return 0
-    [ -z "${BASH_REMATCH[2]}" ] || { a=${BASH_REMATCH[3]}; b=${BASH_REMATCH[4]}; }
-    UI_SAID="${BASH_REMATCH[1],,}"; [ "$b" = 1 ] || UI_SAID+=" $a of $b"
-    [[ $REPLY =~ ([0-9]+)% ]] || return 0
-    at=$((10000 * ((a - 1) * 100 + BASH_REMATCH[1]) / (b * 100)))
-    [ "$at" -le "$UI_PCT" ] || UI_PCT=$at
-}
-
-# C.UTF-8 for output the readers above can match. Not plain C: pacman then cannot name
+# C.UTF-8 for output term-run.py can match. Not plain C: pacman then cannot name
 # files with accents in them. --default-signal: bash starts anything in the background
 # deaf to Ctrl+C, and that is inherited all the way down.
 _root_pty() { UI_CMD=(sudo -n env --default-signal=INT,QUIT SHELL=/bin/sh script -qefc "stty cols 160; LC_ALL=C.UTF-8 $(printf '%q ' "$@")" /dev/null); }
@@ -442,9 +339,9 @@ _ui_two_pass() {
     for ask in "" 4; do
         if [ "$tool" = pacman ]; then
             _root_pty pacman --noconfirm ${ask:+--ask 4} "$@"
-            ui_run "$label" _read_pacman pty "${UI_CMD[@]}" && return 0
+            ui_run "$label" pty "${UI_CMD[@]}" && return 0
         else
-            ui_run "$label" _read_yay plain env --default-signal=INT,QUIT LC_ALL=C.UTF-8 \
+            ui_run "$label" plain env --default-signal=INT,QUIT LC_ALL=C.UTF-8 \
                 yay --noconfirm ${ask:+--ask 4} "$@" && return 0
         fi
         [ -z "$ask" ] || return 1

@@ -38,5 +38,5 @@ mapfile -t names < <(cut -f1 <<<"$picked" | sed 's/ *$//')
 ui_title; ui_open; ui_close "Picked" "${names[@]}"
 # -y also takes the runtimes an app needs.
 _own_pty flatpak install -y --system flathub "${ids[@]}"
-ui_run "Installing" _read_flatpak pty "${UI_CMD[@]}" || { ui_why "That did not install"; exit 1; }
+ui_run "Installing" pty "${UI_CMD[@]}" || { ui_why "That did not install"; exit 1; }
 ui_done "Installed"
