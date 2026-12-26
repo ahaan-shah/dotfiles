@@ -1447,6 +1447,29 @@ phase_system() {
         skip "no fingerprint reader — fprintd polkit rule not installed"
     fi
 
+    # ── sudo takes a finger ────────────────────────────────────────────
+    # One terminal prompt for either (2026-12-26). Only /etc/pam.d/sudo, never
+    # system-auth, which every login goes through. The module lands before the
+    # line that names it, and "-" makes PAM skip the line if it is ever gone.
+    # Installed even when "Fingerprint login" was turned down: the module is
+    # silent until a finger is enrolled, so sudo looks stock until they scan one
+    # in Settings, which could not add this line itself without root.
+    if [ -n "${HW_FPRINT:-}" ] && have cc; then
+        local fsrc="$SCRIPT_DIR/system/pam/pam_finger_or_password.c" ftmp
+        ftmp="$(mktemp -d)"
+        if run cc -shared -fPIC -O2 -Wall -o "$ftmp/m.so" "$fsrc" -lpam \
+           && run sudo install -D -m 755 "$ftmp/m.so" /usr/lib/security/pam_finger_or_password.so; then
+            if [ "$(grep -c pam_finger_or_password /etc/pam.d/sudo)" = 0 ]; then
+                run sudo cp -a /etc/pam.d/sudo "/etc/pam.d/sudo.bak-$BACKUP_STAMP"
+                run sudo sed -i '0,/^auth/s//-auth\t\t[success=done abort=die default=ignore]\tpam_finger_or_password.so\nauth/' /etc/pam.d/sudo
+            fi
+            ok "sudo will take a fingerprint too, once one is scanned"
+        else
+            warn "could not build the sudo fingerprint module — sudo stays password only"
+        fi
+        rm -rf "$ftmp"
+    fi
+
     # polkit 127+ reaches its helper through this socket. It is `static` and comes
     # up with the next boot, so on a machine where polkit was installed minutes
     # ago it is down: password prompts cannot be answered until the reboot, and
@@ -2193,7 +2216,8 @@ phase_snapshots() {
 # touch the sensor, several times per finger, so everything that can be done
 # without them is already done.
 #
-# Note this enrols fingerprints only — it does NOT wire fprintd into PAM.
+# Note this enrols fingerprints only — it does NOT wire fprintd into PAM (sudo's
+# own line is the system phase's, and touches /etc/pam.d/sudo alone).
 # The lockscreen shells out to `fprintd-verify` directly (see
 # lockscreen/LockContext.qml), so enrolment is all it needs, and editing
 # /etc/pam.d/system-auth to add pam_fprintd is a well-known way to lock
