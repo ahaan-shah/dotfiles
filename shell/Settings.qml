@@ -293,6 +293,7 @@ QtObject {
                 { id: "gita",       icon: "󰗚", title: "Gita",             kind: "check", island: "right" },
                 { id: "tailscale",  icon: "󰖂", title: "Tailscale",        kind: "check", island: "right" },
                 { id: "agents",     icon: "󰚩", title: "Agent panel",      kind: "check", island: "right" },
+                { id: "system",     icon: "󰍛", title: "System",           kind: "check", island: "right" },
                 { id: "bluetooth",  icon: "󰂯", title: "Bluetooth",        kind: "check", island: "right" },
                 { id: "network",    icon: "", title: "Network",          kind: "check", island: "right" },
                 { id: "battery",    icon: "󰁹", title: "Battery",          kind: "check", island: "right" }

@@ -323,7 +323,7 @@ Scope {
     Timer { id: barGrace; interval: 1000 }
     readonly property bool barBusy: root.batVisible || root.netVisible || root.btVisible
         || root.audVisible || root.agentVisible || root.dispVisible || root.tsVisible
-        || SpacesState.open
+        || root.sysVisible || SpacesState.open
         || TodoState.open || GitaState.open || CalendarState.open || RemindersState.open || NotesState.open
         // EVE: her card, not the orb sitting in its slot. That one can stay for hours now (a reply clicked away rests
         // there, JarvisState.resting; so does a run hidden while she thinks),
@@ -718,6 +718,7 @@ Scope {
     property bool audVisible: false
     property bool agentVisible: false
     property bool tsVisible: false
+    property bool sysVisible: false
     Binding { target: TailscaleState; property: "open"; value: root.tsVisible }
 
     // The todo list (Todo.qml) shares the centre island with jarvis: a jarvis
@@ -791,13 +792,14 @@ Scope {
     Binding {
         target: PanelLayer; property: "dropdown"
         value: root.batVisible || root.netVisible || root.btVisible || root.audVisible
-               || root.agentVisible || root.dispVisible || root.tsVisible
+               || root.agentVisible || root.dispVisible || root.tsVisible || root.sysVisible
     }
 
     function closePanels() {
         root.batVisible = false;
         root.netVisible = false; root.btVisible = false; root.audVisible = false;
         root.agentVisible = false; root.dispVisible = false; root.tsVisible = false;
+        root.sysVisible = false;
         SpacesState.close();
     }
     function panelOpen(which) {
@@ -806,6 +808,7 @@ Scope {
              : which === "agent" ? root.agentVisible
              : which === "disp" ? root.dispVisible
              : which === "ts" ? root.tsVisible
+             : which === "sys" ? root.sysVisible
              : which === "spaces" ? SpacesState.open : false;
     }
     function togglePanel(which) {
@@ -819,6 +822,7 @@ Scope {
         else if (which === "agent") root.agentVisible = true;
         else if (which === "disp") root.dispVisible = true;
         else if (which === "ts") root.tsVisible = true;
+        else if (which === "sys") root.sysVisible = true;
         else if (which === "spaces") SpacesState.show();
     }
     // The drawer's key (SpacesState.key): through here, so whatever else is
@@ -1392,6 +1396,7 @@ Scope {
         monitor:  String.fromCodePoint(0xf0379),   // md-monitor (external display)
         book:     String.fromCodePoint(0xf05da),   // md-book_open_page_variant (the Gita)
         vpn:      String.fromCodePoint(0xf0582),   // md-vpn (Tailscale)
+        cpu:      String.fromCodePoint(0xf035b),   // md-memory, a square processor (the System panel; Ahaan's pick of 12)
         copy:     String.fromCodePoint(0xf018f),   // md-content_copy
         download: String.fromCodePoint(0xf01da),   // md-download
         check:    String.fromCodePoint(0xf012c),   // md-check   (selected display)
@@ -1828,6 +1833,9 @@ Scope {
         var ws = Hyprland.focusedWorkspace ? Hyprland.focusedWorkspace.id : 1;
         root.run("hyprctl dispatch \"hl.dsp.exec_cmd('" + cmd + "', { workspace = " + ws + " })\"");
     }
+
+    // The title is what hyprland.lua's btop-float rule matches; F12's command.
+    function openBtop() { root.runOnCurrentWorkspace("kitty --title btop -e zsh -i -c btop"); }
 
     // The FileView that used to sit here is gone. It watched and parsed
     // ~/.cache/wal/colors-waybar.css — a SECOND generated file carrying the
@@ -2929,6 +2937,14 @@ Scope {
             return TailscaleState.peers.map(p => p.name + " " + TailscaleState.state(p)
                                                  + " " + TailscaleState.sub(p) + " " + TailscaleState.latency(p)).join("\n");
         }
+    }
+
+    // The System dropdown without a mouse, as for display.
+    IpcHandler {
+        target: "system"
+        function open(): void { root.closePanels(); root.sysVisible = true; }
+        function close(): void { root.sysVisible = false; }
+        function toggle(): void { root.togglePanel("sys"); }
     }
 
     IpcHandler {
@@ -5463,9 +5479,10 @@ Scope {
                 // the  handle. click-to-reveal:false => reveal on hover.
                 Item {
                     id: expandGroup
-                    // Gone with all five of its drawer's modules unchecked.
+                    // Gone with all six of its drawer's modules unchecked.
                     visible: root.modOn("volume") || root.modOn("display") || root.modOn("gita")
                              || root.modOn("tailscale") || root.modOn("agents")
+                             || root.modOn("system")
                     Layout.alignment: Qt.AlignCenter
                     implicitHeight: expandInner.implicitHeight
                     implicitWidth: expandInner.implicitWidth
@@ -5489,7 +5506,7 @@ Scope {
                     // no agent is running (agentDrawerBtn below).
                     property bool expanded: pointerIn || collapseDelay.running
                                             || root.audVisible || root.dispVisible || root.tsVisible
-                                            || (root.agentVisible && !root.agentRunning)
+                                            || root.sysVisible || (root.agentVisible && !root.agentRunning)
                     // Either handler: edgeHover (on the handle) reaches past
                     // the group's own bounds, where grpHover cannot see.
                     readonly property bool pointerIn: grpHover.hovered || edgeHover.hovered
@@ -5603,6 +5620,20 @@ Scope {
                                     onLeftClicked: root.togglePanel("ts")
                                 }
 
+                                // CPU, memory and what is using them
+                                // (SystemPanel.qml), ahead of Tailscale (Ahaan,
+                                // 2026-12-27): the drawer uncovers the row
+                                // from its end. Right click is btop, as
+                                // Bluetooth's is bluetui.
+                                BarLabel {
+                                    visible: root.modOn("system")
+                                    text: root.g.cpu
+                                    color: root.sysVisible ? root.col9 : ((hoverable && sysHover.hovered) ? hoverColor : baseColor)
+                                    HoverHandler { id: sysHover }
+                                    onLeftClicked:  root.togglePanel("sys")
+                                    onRightClicked: root.openBtop()
+                                }
+
                                 // The agents icon, while NO agent is running.
                                 // It used to leave the bar entirely then, which
                                 // took the usage panel with it (Ahaan,
@@ -5613,6 +5644,8 @@ Scope {
                                 // of the two is ever visible. Same clicks as
                                 // agentBtn; the panel itself is fixed top-right
                                 // (panelX), so it does not care which opened it.
+                                // Last in the row, so first out of the drawer
+                                // (Ahaan, 2026-12-27).
                                 BarLabel {
                                     id: agentDrawerBtn
                                     visible: !root.agentRunning && root.modOn("agents")
@@ -6446,6 +6479,32 @@ Scope {
         PanelEsc { armed: root.tsVisible; onEscaped: root.tsVisible = false }
 
         TailscalePanel {
+            bar: root
+            // By x/y, not anchors: an anchor bound to `undefined` after
+            // holding an item is NOT released (measured 2026-10-31: left ->
+            // right kept both side anchors and stretched the card to 1386 px).
+            x: root.panelX(parent, width)
+            y: root.panelY(parent, height)
+        }
+    }
+
+    //========================================================================//
+    //  SYSTEM PANEL  (dropdown from the drawer, beside Tailscale)            //
+    //========================================================================//
+    PanelWindow {
+        id: sysWin
+        visible: root.sysVisible
+        color: "transparent"
+        anchors { top: true; left: true; right: true; bottom: true }
+        exclusiveZone: 0
+        WlrLayershell.layer: PanelLayer.layer
+        WlrLayershell.namespace: "quickshell-system"
+        WlrLayershell.keyboardFocus: root.sysVisible ? WlrKeyboardFocus.OnDemand : WlrKeyboardFocus.None
+
+        MouseArea { anchors.fill: parent; onClicked: root.sysVisible = false }
+        PanelEsc { armed: root.sysVisible; onEscaped: root.sysVisible = false }
+
+        SystemPanel {
             bar: root
             // By x/y, not anchors: an anchor bound to `undefined` after
             // holding an item is NOT released (measured 2026-10-31: left ->
