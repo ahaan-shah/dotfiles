@@ -73,7 +73,7 @@ export VISUAL="vim"
 
 export PATH=$PATH:~/.spicetify
 export PATH="$HOME/.local/bin:$PATH"
-export PATH="$HOME/go/bin:$PATH"
+export PATH="$HOME/.local/share/go/bin:$PATH"
 export LIBVIRT_DEFAULT_URI=qemu:///system
 
 ### ---------- SECOND CLAUDE CODE ACCOUNT ----------

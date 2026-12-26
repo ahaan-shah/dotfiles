@@ -85,6 +85,7 @@ linux
 linux-firmware
 linux-headers
 llama-cpp
+lua54
 man-db
 man-pages
 mesa-utils
@@ -124,6 +125,7 @@ quickshell
 r
 ripgrep
 rsync
+rust
 signal-desktop
 smartmontools
 snapshot
@@ -151,6 +153,7 @@ ttf-terminus-nerd
 ttf-ubuntu-mono-nerd
 ttf-ubuntu-nerd
 unzip
+upower
 usbutils
 uv
 vim

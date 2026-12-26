@@ -113,6 +113,14 @@ function blocks(md, nested) {
 const LEAD_MAX = 260
 // Punctuation after the word is required: "No problem!" is not a verdict.
 const VERDICT = /^(?:\*\*)?((?:mostly|probably|partly|basically),?\s+(?:yes|no)|not (?:quite|really|exactly)|yes and no|yes|no|probably not|partly)(?:\*\*)?([,.:;!]|\s[\u2014\u2013-])(?:\*\*)?\s*/i
+// VERDICT and CALLOUT_WORD take the opening ** along with the word. When the
+// bold ran on past it ("**Yes, settle it.** It moves"), the closing pair was
+// left on the card as two stars (Ahaan's screenshot, 2026-12-25; 5 of the 53
+// replies in the logs). The rest gets its opening pair back. Not while the
+// closing one is still to stream in: that would show the stars at the front.
+function reopen(taken, rest) {
+    return /^\*\*/.test(taken) && taken.indexOf("**", 2) < 0 && rest.indexOf("**") >= 0 ? "**" + rest : rest
+}
 function leadOf(p) {
     if (p.length > LEAD_MAX) return null
     // All bold: "**a³ − b³ = (a − b)(a² + ab + b²)**"
@@ -124,7 +132,7 @@ function leadOf(p) {
         // it "No C is usually faster" read as one odd phrase (Ahaan, 2026-12-20).
         const punct = v[2].trim()
         const word = v[1].charAt(0).toUpperCase() + v[1].slice(1) + (/^[\u2014\u2013-]$/.test(punct) ? " " + punct : punct)
-        return { type: "lead", variant: "verdict", verdict: word, md: p.slice(v[0].length) }
+        return { type: "lead", variant: "verdict", verdict: word, md: reopen(v[0], p.slice(v[0].length)) }
     }
     return { type: "lead", variant: "lead", md: p }
 }
@@ -175,7 +183,11 @@ function shapes(md) {
             const head = q[0] || ""
             let m, tone = "", label = "", first = head
             if ((m = CALLOUT.exec(head))) { tone = m[1].toLowerCase(); first = m[2] }
-            else if ((m = CALLOUT_WORD.exec(head))) { tone = m[1].toLowerCase(); first = m[2] }
+            else if ((m = CALLOUT_WORD.exec(head))) {
+                tone = m[1].toLowerCase()
+                first = m[2].charAt(0).toUpperCase() + m[2].slice(1)
+                first = reopen(head.slice(0, head.length - m[2].length), first)
+            }
             else if ((m = CASE.exec(head))) { tone = "case"; label = m[1].trim(); first = m[2] }
             if (!tone) { for (const x of lines.slice(i, j)) text.push(x); i = j - 1; continue }
             if (tone === "heads up" || tone === "caution" || tone === "important") tone = "warning"

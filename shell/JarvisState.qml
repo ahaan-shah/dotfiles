@@ -130,11 +130,15 @@ Singleton {
     readonly property bool busy: phase === "working"
     readonly property bool orbVisible: phase === "working" || phase === "result"
 
-    // What the island shows. While she works it drops down on its own — the
-    // spinner words at first, then the reply as it streams in (Ahaan,
-    // 2026-10-20: "when claude is thinking, id like to see the bar show me the
-    // percolating, thinking ... text by dropping down a little. It does this
-    // on click rn"). A command waiting for a yes or no outranks both.
+    // What the island shows. While she works it stays shut: the spinner words
+    // are in the bar beside her orb (`barWords`, Bar.qml's jarvisSlot) and the
+    // island drops down with the finished reply. From 2026-10-20 it dropped
+    // down with the words and took the keys, so every message cost an Esc
+    // (Ahaan, 2026-12-26: "90% of the time i prompt, It's in the middle of me
+    // doing something else ... Skip that escape step, just show it in the
+    // bar"). A click on the orb or the words still opens the card, with the
+    // reply streaming into it. A command waiting for a yes or no comes down
+    // by itself, whatever `hidden` says.
     // The home card outranks even that: an approval starts with Enter on Yes,
     // so one arriving mid-sentence would take the Enter meant for the message.
     // It waits underneath and comes up once the message is sent or dropped.
@@ -147,6 +151,9 @@ Singleton {
         if (live !== "") return { kind: "reply", body: live, streaming: true, sealed: liveSealed, query: query, attached: queryFiles }
         return { kind: "status", msg: status + (queue.length ? "   ·   " + queue.length + " queued" : "") }
     }
+    // The same words for the bar, "" when it is only her orb there: a reply
+    // that has been given and rests is the face alone.
+    readonly property string barWords: busy && !expanded ? status + (queue.length ? " +" + queue.length : "") : ""
     readonly property bool expanded: card !== null
     // Her face while the home card is up: listening, or the greeting's feeling.
     readonly property string homeMood: voice && voxState === "recording" ? "ask" : (previewMood || (blocked ? "sorry" : hintMood))
@@ -418,7 +425,7 @@ Singleton {
         // Before prompting goes, or the card is null for one binding pass and
         // the island starts to close.
         _enqueue({ text: text, sid: sessionId, title: sessionTitle, files: _takeFiles() })
-        hidden = false                  // busy: show the words with "1 queued"
+        hidden = true                   // the words are in the bar, "+1" if this one waits
         prompting = false
     }
 
@@ -453,7 +460,8 @@ Singleton {
         _job = job
         query = job.text
         queryFiles = (job.files || []).map(f => f.split("/").pop())
-        _status()                   // first, or the card opens on the last turn's word
+        hidden = true               // in the bar, and the keys go back to the window (see `card`)
+        _status()                   // first, or the bar opens on the last turn's word
         phase = "working"
         _send(job)
     }
@@ -720,7 +728,9 @@ Singleton {
     Timer {
         id: _nextWord
         interval: 4000; repeat: true
-        running: root.phase === "working" && root.live === ""
+        // While a reply streams the card shows that instead, but the bar still
+        // shows the words, and one that never changed would look hung.
+        running: root.phase === "working" && (root.live === "" || root.hidden)
         // A labelled step stays until the next one: it is a count going up.
         onTriggered: { root.stepTool = ""; root._status() }
     }
@@ -908,7 +918,7 @@ Singleton {
         try { e = JSON.parse(line) } catch (err) { console.warn("eve: bad line:", line); return }
         if (e.ev === "step") root._step(e.tool || "", e.label || "")
         else if (e.ev === "delta") { root.stepLabel = ""; root.live = e.text || ""; root.liveSealed = !!e.sealed }
-        else if (e.ev === "approve") { if (!root.approvals.length) root._startPick(); root.approvals = root.approvals.concat([e]); root.hidden = false; root._raiseNext() }
+        else if (e.ev === "approve") { if (!root.approvals.length) root._startPick(); root.approvals = root.approvals.concat([e]); root._raiseNext() }    // `hidden` stays as it is: answered, the card goes back up
         else if (e.ev === "result") {
             if (e.kind === "reply") { e.query = root.query; e.attached = root.queryFiles; if (root._runSid === root.sessionId) root.sessionTitle = e.title || root.sessionTitle }
             if (e.kind === "limit") {

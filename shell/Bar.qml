@@ -237,14 +237,44 @@ Scope {
             const sweep = mirrorW >= 0 ? 1 - turn[i] : turn[i]
             return " L " + pt(a) + " A " + f(rr) + " " + f(rr) + " 0 0 " + sweep + " " + pt(b)
         }
+        // A short step (one corner in, the next one out, under 40 px apart)
+        // is a soft S instead of two arcs. Arcs that share a short edge can
+        // only shrink with it, so a closing island ended as a tiny square
+        // ledge sliding into the bar for its last six frames (2026-12-26,
+        // Ahaan's recording: "the curved edges become straight and don't
+        // blend well with the bar"). Here the curves WIDEN as the step
+        // shrinks, from the corner's radius to 2.5 times it, and the middle
+        // leans over from upright to flat, so the step melts into the line.
+        // At 40 px it is the two arcs and the straight between them, near
+        // enough that the change of drawing does not show.
+        const soft = i => i + 1 < n && inner(i) && inner(i + 1) && turn[i] !== turn[i + 1]
+                          && dist(p[i], p[i + 1]) < 40
+        const step = i => {
+            const A = p[i], B = p[i + 1], d = dist(A, B), t = 1 - d / 40, k = 0.5523
+            const before = p[(i - 1 + n) % n], after = p[(i + 2) % n]
+            // As wide as its neighbours leave room for.
+            const wa = Math.min(want[i] * (1 + 1.5 * t), Math.max(r[i], dist(before, A) - r[(i - 1 + n) % n]))
+            const wb = Math.min(want[i + 1] * (1 + 1.5 * t), Math.max(r[i + 1], dist(B, after) - r[(i + 2) % n]))
+            const da = d * want[i] / (want[i] + want[i + 1]), db = d - da
+            const P = toward(A, before, wa), Q = toward(B, after, wb), M = toward(A, B, da)
+            // The lean: the tangent through M, part along the step and part
+            // along the way the outline is going.
+            const ux = (B[0] - A[0]) / d, uy = (B[1] - A[1]) / d
+            const gx = (A[0] - P[0]) / wa, gy = (A[1] - P[1]) / wa
+            const va = da - (1 - k) * Math.min(want[i], da), vb = db - (1 - k) * Math.min(want[i + 1], db)
+            const la = 0.42 * t * wa, lb = 0.42 * t * wb
+            return " L " + pt(P)
+                + " C " + pt(toward(P, A, k * wa)) + " " + pt([M[0] - ux * va - gx * la, M[1] - uy * va - gy * la]) + " " + pt(M)
+                + " C " + pt([M[0] + ux * vb + gx * lb, M[1] + uy * vb + gy * lb]) + " " + pt(toward(Q, B, k * wb)) + " " + pt(Q)
+        }
         let s
         if (closed) {
             s = "M " + pt(r[0] > 0.01 ? toward(p[0], p[1], r[0]) : p[0])
-            for (let i = 1; i < n; i++) s += corner(i)
+            for (let i = 1; i < n; i++) { if (soft(i)) { s += step(i); i++ } else s += corner(i) }
             s += corner(0) + " Z"
         } else {
             s = "M " + pt(p[0])
-            for (let i = 1; i < n - 1; i++) s += corner(i)
+            for (let i = 1; i < n - 1; i++) { if (soft(i)) { s += step(i); i++ } else s += corner(i) }
             s += " L " + pt(p[n - 1])
         }
         return s
@@ -3258,8 +3288,9 @@ Scope {
     // island's side running down +y with its border on x 0..2. The web
     // between the arc and that corner is filled with the island's ground
     // (covering the two straight border pieces it replaces) and the arc is
-    // stroked as the border. Island turns and mirrors it to each join with
+    // stroked as the border. The user turns and mirrors it to its join with
     // a 2x2 matrix (a b / c d) and the join's position (tx, ty).
+    // (Spaces.qml's now; Island draws its joins into one outline instead.)
     component JoinFillet: Shape {
         id: jf
         property real r: Theme.rowRadius
@@ -3382,20 +3413,24 @@ Scope {
         // here it is all or nothing: fully drawn while it reaches past the
         // strip at all, gone the moment it does not, and the strip (which
         // matches its opacity) eases back to 0.9 on its own afterwards.
-        readonly property real bgA: root.barFull ? (grown > 0.5 ? 1 : 0) : 1
+        // (0.01, from 0.5, on 2026-12-26: the outline flattens into the
+        // strip's line by itself now, so nothing has to be cut short.)
+        readonly property real bgA: root.barFull ? (grown > 0.01 ? 1 : 0) : 1
         radius: Theme.rowRadius
         // Opaque under Always hide: it is drawn over windows then, and at
         // 0.9 their text read through it (measured on a revealed strip).
-        // The ground and its edge as a value: on a top bar the island IS this
-        // rectangle; on a side bar it draws nothing itself — the column and
+        // The ground and its edge as a value: on a top bar in pieces the island
+        // IS this rectangle; on a full-length one, and on a side bar, `outline`
+        // below draws it. On a side bar it draws nothing itself — the column and
         // the outward panel are two shapes (sideGround, below), so a tall
         // panel does not paint over the bar's own column above and below
         // the clock (Ahaan: "it covers apps weirdly ... the expansion is
         // outward").
         property color groundColor: Theme.alpha(Theme.bg, root.barGround * bgA)
         readonly property color edgeColor: Qt.rgba(Theme.barLine.r, Theme.barLine.g, Theme.barLine.b, Theme.barLine.a * bgA)
-        color: vert ? "transparent" : groundColor
-        border.width: vert ? 0 : Theme.cardBorder
+        readonly property bool drawn: vert || root.barFull
+        color: drawn ? "transparent" : groundColor
+        border.width: drawn ? 0 : Theme.cardBorder
         // Theme.line (0.6) from 2026-09-27, tuned here first and then made
         // the value for every card edge. Theme.barLine since 2026-09-30: the
         // always-on strip needed an edge below the focused window's border —
@@ -3415,6 +3450,10 @@ Scope {
         implicitWidth: vert ? stripW + sideGap + extraW
                             : Math.max(rowInner.implicitWidth + 14, extraW)   // padding:7px  (7*2)
         implicitHeight: vert ? Math.max(rowH, extraH) : rowH + extraH
+        // How far the row sits off the island's middle, along the bar. Only
+        // the centre island sets it, to hold the row still on whole pixels
+        // while the island about it is any fraction of one wide.
+        property real rowShift: 0
 
         // One row on a top bar, one column on a side bar: a GridLayout with
         // no limit along its flow is either, and every module in it keeps
@@ -3422,80 +3461,15 @@ Scope {
         Item { id: over; anchors.fill: parent; z: 6 }
         GridLayout {
             id: rowInner
-            // Above the flush patches below, which are declared after it and
-            // so painted over it: they are joinR (14) wide at each end and the
-            // row's first ink starts 12 in (7 + a label's 5), so while the
-            // island was grown on a full-length bar they shaved ~2 px off the
-            // bell and the M of "AM", which popped back the frame the island
-            // closed (Ahaan, from a recording; frames 8-19 of the close
-            // clipped, 20 whole, nothing moved). The patches are only meant
-            // to hide the island's outline, never what sits in the row.
-            z: 1
+            z: 1   // over the ground, whatever draws it
             flow: isl.vert ? GridLayout.TopToBottom : GridLayout.LeftToRight
             rowSpacing: 0; columnSpacing: 0
             // The column hugs the bar's side of the island, the row its top.
             // (Compact: 1 px towards the screen's edge, off the inner line.)
             x: isl.vert ? (root.barPos === "right" ? isl.width - isl.stripW : 0) + (isl.stripW - width) / 2
                           + (root.barFlush ? (root.barPos === "right" ? 1 : -1) : 0)
-                        : (isl.width - width) / 2
-            y: isl.vert ? (isl.height - height) / 2 : isl.slim ? 4 : 7
-        }
-        // ── flush with a full-length strip ──────────────────────────────
-        // Grown on a full-length bar, the island shares the strip's outer
-        // line, but its own rounded corners and side edges drawn INSIDE the
-        // strip made it read as a card laid on the bar (Ahaan: "make it
-        // continuous smooth flush with the full bar, yet the same width").
-        // Two patches of the island's ground cover them, so the strip's
-        // inner line runs straight into the island's sides and what opened
-        // hangs from the strip as one shape. They stop 2 px short of the
-        // strip's inner edge so the island's side meets that line rather
-        // than leaving a notch; the strip's outer line is left alone.
-        readonly property real joinR: radius + border.width
-        Rectangle {   // the leading corner + side: left on top, upper on a side bar
-            color: isl.groundColor; visible: !isl.vert && root.barFull && isl.bgA > 0.01
-            x: isl.vert ? (root.barPos === "right" ? isl.width - isl.stripW : 0) + isl.border.width : 0
-            // A compact strip has no outer line, so the island's own top edge
-            // must go as well: this one patch then covers the whole row.
-            y: isl.vert || isl.slim ? 0 : isl.border.width
-            width: isl.vert ? isl.stripW - 2 * isl.border.width : isl.slim ? isl.width : isl.joinR
-            height: isl.vert ? isl.joinR : isl.rowH - isl.border.width - y
-        }
-        Rectangle {   // the trailing one: right on top, lower on a side bar
-            color: isl.groundColor; visible: !isl.vert && root.barFull && isl.bgA > 0.01
-            x: isl.vert ? (root.barPos === "right" ? isl.width - isl.stripW : 0) + isl.border.width : isl.width - isl.joinR
-            y: isl.vert ? isl.height - isl.joinR : isl.border.width
-            width: isl.vert ? isl.stripW - 2 * isl.border.width : isl.joinR
-            height: isl.vert ? isl.joinR : isl.rowH - 2 * isl.border.width
-        }
-        // The two concave joins, outside the island's own bounds. S is the
-        // strip's inner edge in island coordinates (rowH under a top bar;
-        // the column's far side on a side bar), and each matrix sends the
-        // fillet's "strip" axis along the strip and its "side" axis along
-        // the island's edge.
-        readonly property bool joinsOn: root.barFull && bgA > 0.01
-        readonly property real joinS: !vert ? rowH : root.barPos === "right" ? width - stripW : stripW
-        readonly property color joinLine: Qt.rgba(Theme.barLine.r, Theme.barLine.g, Theme.barLine.b, Theme.barLine.a * bgA)
-        JoinFillet {   // left of a top-bar island; the upper join on a side bar
-            visible: isl.joinsOn && !isl.vert; ground: isl.groundColor; line: isl.joinLine
-            // Never deeper than the island has grown: at full size the
-            // curves hung below a nearly closed island as two bumps.
-            r: Math.min(Theme.rowRadius, isl.grown)
-            a: !isl.vert ? 1 : 0
-            b: !isl.vert ? 0 : root.barPos === "right" ? -1 : 1
-            c: !isl.vert ? 0 : 1
-            d: !isl.vert ? 1 : 0
-            tx: !isl.vert ? 0 : isl.joinS
-            ty: !isl.vert ? isl.joinS : 0
-        }
-        JoinFillet {   // right of a top-bar island; the lower join on a side bar
-            visible: isl.joinsOn && !isl.vert; ground: isl.groundColor; line: isl.joinLine
-            r: Math.min(Theme.rowRadius, isl.grown)
-            a: !isl.vert ? -1 : 0
-            b: !isl.vert ? 0 : root.barPos === "right" ? -1 : 1
-            c: !isl.vert ? 0 : -1
-            d: !isl.vert ? 1 : 0
-            tx: !isl.vert ? isl.width : isl.joinS
-            ty: !isl.vert ? isl.joinS : isl.height
+                        : (isl.width - width) / 2 + isl.rowShift
+            y: isl.vert ? (isl.height - height) / 2 + isl.rowShift : isl.slim ? 4 : 7
         }
         // ── a side bar: the column and the panel, as ONE outline ────────
         // colY / panelY centre each on the island (which the bar centres on
@@ -3519,10 +3493,13 @@ Scope {
         // Built in the LEFT bar's frame and mirrored for a right bar. Points
         // sit on the stroke's centre line, half a border in from the shapes'
         // outer edges, which is where a Rectangle's inside border puts it.
-        readonly property real colY: (height - rowH) / 2
+        readonly property real colY: (height - rowH) / 2 + rowShift
         readonly property real panelH: vert ? extraH : 0
         readonly property real panelY: (height - panelH) / 2
-        readonly property bool panelOn: vert && grown > 0.5 && panelH > 0.5
+        readonly property bool panelOn: vert && grown > 0.01 && panelH > 0.01
+        // The panel's height once open, whatever it is on the way there: what
+        // decides below whether its step from the column is drawn at all.
+        property real restH: extraH
         readonly property real bw: Theme.cardBorder
         readonly property var sidePaths: {
             if (!vert) return { fill: "", line: "" }
@@ -3552,12 +3529,27 @@ Scope {
             // grows a row per reminder, so which zone it rests in depends on
             // the count. Four px of ramp is still a jump-free slope, and
             // short enough that a resting height rarely lands on it.
+            //
+            // Which of the two it is comes from the RESTING height (restH),
+            // never the animated one (2026-12-26). Keyed to the animated one,
+            // every tall panel passed through the flat zone in the last fifth
+            // of its close: the column sprang 24 px out at both ends to meet
+            // it and then drew back in. `k` is how much of the step is drawn
+            // out straight: 1 for a panel that rests level, 0 for a tall one.
             if (panelOn && !root.barFull) {
-                const soft = d => d < 24 ? 0 : d < 28 ? (d - 24) * 7 : d
+                const d = Math.abs(restH - rowH) / 2
+                const k = d < 24 ? 1 : d < 28 ? 1 - (d - 24) * 7 / d : 0
+                // A taller panel is level with the column for its last 16 px
+                // whatever it rested at (easing in from 40): with any step
+                // left, the few px between the step's curve and the panel's
+                // own corner squared that corner off, and it popped round
+                // again on closing. `along` has the step down to a px or two
+                // by then, so the column barely moves for it.
+                const kUp = Math.max(k, Math.min(1, Math.max(0, (40 - grown) / 24)))
                 const sT = cT - pT   // > 0: the panel rises above the column
-                if (sT > 0) cT = pT + soft(sT); else pT = cT + soft(-sT)
+                if (sT > 0) cT -= sT * kUp; else pT += sT * k
                 const sB = pB - cB   // > 0: the panel hangs below it
-                if (sB > 0) cB = pB - soft(sB); else pB = cB - soft(-sB)
+                if (sB > 0) cB += sB * kUp; else pB -= sB * k
             }
             const rv = Theme.rowRadius - h, rc = Theme.rowRadius
             const mir = root.barPos === "right" ? width : -1
@@ -3574,22 +3566,51 @@ Scope {
             // fill runs over that stretch of the strip's line (to S - bw)
             // so the line does not show through where the panel joins.
             if (!panelOn) return { fill: "", line: "" }
-            const open = [[J, pT - rc], [J, pT], [R, pT], [R, pB], [J, pB], [J, pB + rc]]
-            const line = root.roundPath(open, false, rv, rc, mir)
+            const run = rc * 2.5   // how far a flattening curve reaches (roundPath, `step`)
+            // The line runs 2 px further than the fill at both ends: cut at
+            // the same place, the fill's soft edge dimmed the strip's line
+            // just past the stroke, a faint tick that travelled with it.
+            const open = e => root.roundPath([[J, pT - run - e], [J, pT], [R, pT], [R, pB], [J, pB], [J, pB + run + e]], false, rv, rc, mir)
+            const line = open(2)
             const mx = x => mir >= 0 ? mir - x : x
-            const fill = line + " L " + mx(S - bw) + " " + (pB + rc)
-                              + " L " + mx(S - bw) + " " + (pT - rc) + " Z"
+            const fill = open(0) + " L " + mx(S - bw) + " " + (pB + run)
+                              + " L " + mx(S - bw) + " " + (pT - run) + " Z"
             return { fill: fill, line: line }
         }
+        // ── a full-length top bar: the same, hanging down ───────────────
+        // One open outline from the strip's inner line, down one side, along
+        // the bottom and back up to the line. Until 2026-12-26 this was the
+        // Rectangle with two patches over its top corners and a JoinFillet at
+        // each side, which only met while the island reached more than a
+        // corner (12 px) past the strip: under that, the rectangle's own
+        // rounded corners began ABOVE the strip's line and pulled up to 5 px
+        // away from the fillets, a nick at each end that stayed for the last
+        // ~90 ms of the close, the slow end of an OutCubic (Ahaan: "this weird
+        // artefact is along the edges where it closes into the bar").
+        // roundPath shares a short side between its two corners, so the
+        // outline flattens into the line and is the line when it gets there.
+        readonly property var topPaths: {
+            if (vert || !root.barFull || grown <= 0.01) return { fill: "", line: "" }
+            const h = bw / 2, J = rowH - h, L = h, R = width - h, B = rowH + extraH - h
+            const rv = Theme.rowRadius - h, rc = Theme.rowRadius
+            // e: the line overruns the fill, and run: both as in sidePaths.
+            const run = rc * 2.5
+            const open = e => root.roundPath([[R + run + e, J], [R, J], [R, B], [L, B], [L, J], [L - run - e, J]], false, rv, rc, -1)
+            // Over the strip's own line between the joins, and 2 px of its
+            // ground, which is the same colour (fullStrip.wantA): no seam.
+            return { line: open(2), fill: open(0) + " L " + (L - run) + " " + (J - h - 2)
+                                            + " L " + (R + run) + " " + (J - h - 2) + " Z" }
+        }
+        readonly property var outline: vert ? sidePaths : topPaths
         Shape {
             z: -1   // ground: under the modules, which are declared first
-            visible: isl.vert
+            visible: isl.drawn && isl.outline.line !== ""
             width: isl.width; height: isl.height
             preferredRendererType: Shape.CurveRenderer
             ShapePath {
                 strokeWidth: -1
                 fillColor: isl.groundColor
-                PathSvg { path: isl.sidePaths.fill }
+                PathSvg { path: isl.outline.fill }
             }
             ShapePath {
                 fillColor: "transparent"
@@ -3597,7 +3618,7 @@ Scope {
                 strokeWidth: isl.bw
                 capStyle: ShapePath.FlatCap
                 joinStyle: ShapePath.RoundJoin
-                PathSvg { path: isl.sidePaths.line }
+                PathSvg { path: isl.outline.line }
             }
         }
         Item {
@@ -4200,9 +4221,23 @@ Scope {
                 id: centerIsland
                 // Centred along the bar. On a side bar it grows about the
                 // screen's middle, so its column stays put while it opens.
+                //
+                // Along the bar it is NOT rounded while it moves: rounded, its
+                // edges stepped a whole pixel at a time through the slow end of
+                // a close and the row trembled half a pixel about them. The
+                // row stays on the whole pixel it rests on (rowShift), and
+                // `nudge`, the half pixel or less between that and the true
+                // middle, is handed to the island over its last 40 px, so it
+                // closes exactly onto the row.
+                readonly property real slack: root.barVert ? height - rowH : width - rowW
+                readonly property real nudge: {
+                    const free = root.barVert ? bar.height - rowH : bar.width - rowW
+                    return Math.round(free / 2) - free / 2
+                }
+                rowShift: nudge * Math.min(1, slack / 40)
                 x: root.barVert ? (root.barPos === "right" ? bar.width - root.barInset - width : root.barInset)
-                                : Math.round((bar.width - width) / 2)
-                y: root.barVert ? Math.round((bar.height - height) / 2)
+                                : (bar.width - width) / 2 + nudge - rowShift
+                y: root.barVert ? (bar.height - height) / 2 + nudge - rowShift
                                 : root.barInset + (root.barStrip - rowH) / 2  // the row stays at y 5-39, however tall the island grows
 
                 // ── how wide the row may be on a top bar (2026-11-03) ───────
@@ -4399,37 +4434,57 @@ Scope {
                 property int jMs: 420
                 Behavior on jW { enabled: centerIsland.ex > 0.001 && !centerIsland.snap; NumberAnimation { duration: centerIsland.jMs; easing.type: Easing.InOutCubic } }
                 Behavior on jH { enabled: centerIsland.ex > 0.001 && !centerIsland.snap; NumberAnimation { duration: centerIsland.jMs; easing.type: Easing.InOutCubic } }
-                extraW: Math.max(jW * ex,
-                                 Math.min(760, bar.width - 160) * TodoState.amount,
-                                 GitaState.targetWidth * GitaState.amount,
-                                 CalendarState.width * CalendarState.amount,
-                                 Math.min(760, bar.width - 160) * RemindersState.amount,
-                                 MusicState.targetWidth * MusicState.amount,
-                                 NotifState.width * NotifState.amount,
-                                 // Notes: todo's width, a page tall.
-                                 Math.min(760, bar.width - 160) * NotesState.amount,
-                                 // The backup's drop has a width of its own on every
-                                 // bar: with nothing playing the clock row is narrower
-                                 // than its line of text.
-                                 BackupState.announceW * BackupState.announceAmount,
-                                 // An announcement drops under the clock on a top bar, as
-                                 // wide as the clock row, so it never needed width here.
-                                 // Beside a side bar's column there IS no row width — it
-                                 // was drawn 0 px wide (Ahaan: notifications did not show
-                                 // on a left or right bar).
-                                 (root.barVert ? root.announceW : 0)
-                                     * Math.max(RemindersState.announceAmount, NotifState.announceAmount))
-                extraH: Math.max(jH * ex,
-                                 TodoState.wantHeight * TodoState.amount,
-                                 Math.min(GitaState.reach, GitaState.wantHeight) * GitaState.amount,
-                                 CalendarState.wantHeight * CalendarState.amount,
-                                 RemindersState.wantHeight * RemindersState.amount,
-                                 RemindersState.announceH * RemindersState.announceAmount,
-                                 MusicState.wantHeight * MusicState.amount,
-                                 NotifState.wantHeight * NotifState.amount,
-                                 NotesState.wantHeight * NotesState.amount,
-                                 BackupState.announceH * BackupState.announceAmount,
-                                 NotifState.announceH * NotifState.announceAmount)
+                // Everything that can grow it: [width, height, how open 0..1].
+                // An announcement drops under the clock on a top bar, as wide
+                // as the clock row, so its width is 0 there. Beside a side
+                // bar's column there IS no row width: it was drawn 0 px wide
+                // (Ahaan: notifications did not show on a left or right bar).
+                // The backup's has a width of its own on every bar: with
+                // nothing playing the clock row is narrower than its text.
+                readonly property real wide: Math.min(760, bar.width - 160)
+                readonly property var tenants: [
+                    [jW, jH, ex],
+                    [wide, TodoState.wantHeight, TodoState.amount],
+                    [GitaState.targetWidth, Math.min(GitaState.reach, GitaState.wantHeight), GitaState.amount],
+                    [CalendarState.width, CalendarState.wantHeight, CalendarState.amount],
+                    [wide, RemindersState.wantHeight, RemindersState.amount],
+                    [MusicState.targetWidth, MusicState.wantHeight, MusicState.amount],
+                    [NotifState.width, NotifState.wantHeight, NotifState.amount],
+                    [wide, NotesState.wantHeight, NotesState.amount],   // todo's width, a page tall
+                    [BackupState.announceW, BackupState.announceH, BackupState.announceAmount],
+                    [root.barVert ? root.announceW : 0, RemindersState.announceH, RemindersState.announceAmount],
+                    [root.barVert ? root.announceW : 0, NotifState.announceH, NotifState.announceAmount]
+                ]
+                // The size ALONG the bar runs between the row's and the
+                // tenant's, so it settles in the same frame as the size out
+                // of the bar (2026-12-26). It was tenant * amount floored at
+                // the row: on a top bar the sides rushed in and stopped dead
+                // at the clock with a third of the close still to go, and on
+                // a side bar the panel shrank to a nub in the column's middle.
+                // A tenant shorter than the column just keeps its own height.
+                // Beside a column in pieces the height runs a little ahead
+                // (the 1.5): sidePaths wants the panel down to the column's
+                // height before it reaches it.
+                function along(row, i) {
+                    const e = root.barVert && !root.barFull ? 1.5 : 1
+                    let m = 0
+                    for (const t of tenants) {
+                        if (t[2] <= 0) continue
+                        const from = Math.min(row, t[i])
+                        m = Math.max(m, from + (t[i] - from) * Math.pow(t[2], e))
+                    }
+                    return m
+                }
+                function outward(i) { return tenants.reduce((m, t) => Math.max(m, t[i] * t[2]), 0) }
+                extraW: root.barVert ? outward(0) : along(rowW, 0)
+                extraH: root.barVert ? along(rowH, 1) : outward(1)
+                // Weighted, so one tenant giving way to another slides from
+                // one's height to the other's instead of switching.
+                restH: {
+                    let sum = 0, n = 0
+                    for (const t of tenants) { sum += t[1] * t[2]; n += t[2] }
+                    return n > 0 ? sum / n : rowH
+                }
                 Component.onCompleted: {
                     JarvisState.island = centerIsland; TodoState.island = centerIsland; GitaState.island = centerIsland
                     CalendarState.island = centerIsland; RemindersState.island = centerIsland
@@ -4561,7 +4616,7 @@ Scope {
                     readonly property real t: centerIsland.fly
                     readonly property real k: centerIsland.dockT
                     function mix(a, b, f) { return a + (b - a) * f }
-                    readonly property real sx: jarvisSlot.parent.x + jarvisSlot.x + jarvisSlot.width / 2
+                    readonly property real sx: jarvisSlot.parent.x + jarvisSlot.x + jarvisSlot.orbLen / 2     // her end of it, not the words'
                     readonly property real sy: jarvisSlot.parent.y + jarvisSlot.y + jarvisSlot.height / 2
                     // Left first, then up: straight across, she came in over
                     // her own name and covered it as she landed.
@@ -4646,15 +4701,53 @@ Scope {
                 // The orb's slot, ahead of the clock. Only the room for her:
                 // the orb is eveFly, above. Zero wide until there is something
                 // of hers to come back to and while she is out on the card.
+                // While she works, what she is doing is beside her (Ahaan,
+                // 2026-12-26; JarvisState.card has why), in the row's own
+                // "text ~". Left and right click are the orb's. Not on a side
+                // bar: no room for words there, so her thinking face says it.
                 Item {
                     id: jarvisSlot
                     property real openAmount: JarvisState.orbVisible && !JarvisState.expanded ? 1 : 0
                     Behavior on openAmount { NumberAnimation { duration: 260; easing.type: Easing.OutCubic } }
                     implicitHeight: 20
                     // Opens along the bar, like everything else in it.
-                    Layout.preferredWidth: root.barVert ? 26 : 26 * openAmount
+                    readonly property real orbLen: root.barVert ? 26 : 26 * openAmount
+                    readonly property string words: root.barVert ? "" : JarvisState.barWords
+                    // Eased, so the clock beside it glides from word to word.
+                    property real wordsLen: words !== "" ? eveWords.implicitWidth : 0
+                    Behavior on wordsLen { NumberAnimation { duration: 260; easing.type: Easing.OutCubic } }
+                    Layout.preferredWidth: orbLen + wordsLen
                     Layout.preferredHeight: root.barVert ? 26 * openAmount : 20
                     Layout.alignment: Qt.AlignCenter
+                    // `said` is what is drawn: one word fades out and the next
+                    // in, as on the card, and the last stays while it closes.
+                    property string said: ""
+                    onWordsChanged: {
+                        if (words === "") return
+                        if (said === "" || wordsLen < 1) { wordTurn.stop(); eveWords.there = 1; said = words }
+                        else if (words !== said) wordTurn.restart()
+                    }
+                    SequentialAnimation {
+                        id: wordTurn
+                        NumberAnimation { target: eveWords; property: "there"; to: 0; duration: 220; easing.type: Easing.InOutSine }
+                        ScriptAction { script: if (jarvisSlot.words !== "") jarvisSlot.said = jarvisSlot.words }
+                        NumberAnimation { target: eveWords; property: "there"; to: 1; duration: 420; easing.type: Easing.InOutSine }
+                    }
+                    Item {
+                        x: jarvisSlot.orbLen
+                        width: jarvisSlot.wordsLen; height: parent.height
+                        clip: true
+                        visible: width > 0.5
+                        BarLabel {
+                            id: eveWords
+                            property real there: 1
+                            anchors.verticalCenter: parent.verticalCenter
+                            opacity: there * (jarvisSlot.words !== "" ? 1 : Math.min(1, jarvisSlot.wordsLen / 40))
+                            text: jarvisSlot.said + " ~"
+                            onLeftClicked: JarvisState.orbClicked()
+                            onRightClicked: JarvisState.interrupt()
+                        }
+                    }
                 }
 
                 // ── tasks: the todo list's button (2026-10-31) ──────────────
