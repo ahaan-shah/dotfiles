@@ -11,7 +11,11 @@
 notify_levels=(20 10 5)
 BAT0=$(ls /sys/class/power_supply | grep BAT0 | head -n 1)
 last_notify=100
-last_status="Unknown"
+announced=0
+tick=0
+told_bar=""
+SHELL_DIR="$(dirname "$(dirname "$(readlink -f "$0")")")/shell"
+CARE="$(dirname "$(readlink -f "$0")")/battery-care.sh"
 
 # Check if BAT0 was found
 if [ -z "$BAT0" ]; then
@@ -26,6 +30,13 @@ if [ ! -f "/sys/class/power_supply/$BAT0/capacity" ] || [ ! -f "/sys/class/power
 fi
 
 while true; do
+    # Battery care's safety check, every 30 s: frees a pack the 80% limit has
+    # left stopped. Detached, so nothing it does can delay a low-battery warning.
+    if [ $((tick % 30)) -eq 0 ] && [ -x "$CARE" ]; then
+        setsid "$CARE" guard </dev/null >/dev/null 2>&1 &
+    fi
+    tick=$((tick + 1))
+
     # Get battery percentage and status
     bat_lvl=$(cat /sys/class/power_supply/$BAT0/capacity 2>/dev/null)
     status=$(cat /sys/class/power_supply/$BAT0/status 2>/dev/null)
@@ -36,8 +47,17 @@ while true; do
         continue
     fi
 
-    # Check for charging status change
-    if [ "$status" = "Charging" ] && [ "$last_status" != "Charging" ]; then
+    # The bar hears each change from here: UPower can be 30 s behind.
+    if [ "$status" != "$told_bar" ]; then
+        told_bar="$status"
+        setsid timeout 5 qs -p "$SHELL_DIR" ipc call battery status "$status" </dev/null >/dev/null 2>&1 &
+    fi
+
+    # Once per plug-in. It was once per change of status, but a pack held at
+    # the 80% limit can go between "Not charging" and "Charging" by itself.
+    [ "$status" = "Discharging" ] && announced=0
+    if [ "$status" = "Charging" ] && [ "$announced" -eq 0 ]; then
+        announced=1
         notify-send -u normal -t 3000 "Charging Started ⚡️" "$bat_lvl% battery, now charging." -h string:x-canonical-private-synchronous:battery
     fi
 
@@ -59,9 +79,6 @@ while true; do
         # Reset last_notify when not discharging to allow notifications when discharging again
         last_notify=100
     fi
-
-    # Update last_status
-    last_status=$status
 
     # Sleep for 60 seconds
     sleep 1

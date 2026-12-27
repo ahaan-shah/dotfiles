@@ -232,6 +232,19 @@ list_fonts() {
     return 0
 }
 
+# Every existing $1 directory (icons, themes) the desktop looks in, one a line,
+# plus $2, the old dot-directory in the home folder.
+data_dirs() {
+    local d
+    { printf '/usr/share\n%s\n' "${XDG_DATA_HOME:-$HOME/.local/share}"
+      printf '%s\n' "${XDG_DATA_DIRS:-/usr/local/share:/usr/share}" | tr ':' '\n'
+    } | sed 's|/*$||' | awk 'NF && !seen[$0]++' | while read -r d; do
+        [ -d "$d/$1" ] && printf '%s\n' "$d/$1"
+    done
+    [ -d "$2" ] && printf '%s\n' "$2"
+    return 0
+}
+
 list_icons() {
     # A directory under an icon path is an ICON theme only if its index.theme
     # has a Directories= key. Cursor themes (all fourteen Bibata variants here)
@@ -239,12 +252,20 @@ list_icons() {
     # they make up two thirds of the list and none of them can be selected
     # usefully.
     local d t name
-    for d in /usr/share/icons "$HOME/.local/share/icons" "$HOME/.icons"; do
-        [ -d "$d" ] || continue
+    data_dirs icons "$HOME/.icons" | while read -r d; do
         for t in "$d"/*/; do
             [ -f "$t/index.theme" ] || continue
             [ "$(grep -c '^Directories' "$t/index.theme" || true)" -gt 0 ] || continue
             name="$(basename "$t")"
+            # Hidden=true is the theme's own "do not offer me": hicolor (where
+            # apps install their own icons), Adwaita and AdwaitaLegacy, which
+            # other themes fall back to. Listed until 2026-12-27.
+            [ "$(grep -ci '^Hidden=true' "$t/index.theme" || true)" -eq 0 ] || continue
+            # Obsidian's 35 recolours: they change folders and small toolbar
+            # icons, the dock looks the same under all of them, and they were
+            # most of this list (Ahaan, 2026-12-27: "get rid of all the useless
+            # obsidian ones").
+            case "$name" in Obsidian-*) continue ;; esac
             printf '%s\t%s\t%s\n' "$name" "$name" "$d"
         done
     done | sort -u -t"$(printf '\t')" -k1,1
@@ -259,13 +280,14 @@ list_themes() {
         # omit the theme this machine is actually running.
         printf 'Adwaita\tAdwaita\tbuilt-in\n'
         printf 'Adwaita-dark\tAdwaita-dark\tbuilt-in\n'
-        for d in /usr/share/themes "$HOME/.themes" "$HOME/.local/share/themes"; do
-            [ -d "$d" ] || continue
+        data_dirs themes "$HOME/.themes" | while read -r d; do
             for t in "$d"/*/; do
-                # A GTK theme is one that actually carries a gtk-3.0 or gtk-4.0
-                # subdir. /usr/share/themes also holds Emacs and Default, which
-                # are Metacity/Emacs leftovers and do nothing for GTK apps.
-                { [ -d "$t/gtk-3.0" ] || [ -d "$t/gtk-4.0" ]; } || continue
+                # A GTK theme is one that carries a gtk.css. The gtk-3.0 subdir
+                # alone is not enough: gtk3 ships Default and Emacs with one,
+                # holding only gtk-keys.css (key bindings, no styling), and the
+                # subdir test listed both as themes until 2026-12-27.
+                # Any gtk-3.x/4.x: GTK reads gtk-3.24 down to gtk-3.0.
+                compgen -G "${t}gtk-[34].*/gtk.css" >/dev/null || continue
                 name="$(basename "$t")"
                 printf '%s\t%s\t%s\n' "$name" "$name" "$d"
             done

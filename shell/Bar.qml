@@ -392,7 +392,16 @@ Scope {
     property bool batVisible: false
     readonly property var batDev: UPower.displayDevice
     readonly property int batCap: batDev ? Math.round(batDev.percentage * 100) : 0
-    readonly property bool batCharging: batDev && batDev.state === UPowerDeviceState.Charging
+    // UPower only looks every 30 s when the charger stays in, so with the 80%
+    // limit switched off the ring took ~10 s to turn green while the
+    // notification had come at once (2026-12-28). Its Refresh() is listed on
+    // D-Bus and answers "not implemented". So battery_notify.sh, which reads
+    // the kernel every second, says each change here (IPC: battery status),
+    // and that word stands until UPower's own state next changes.
+    property string batKernel: ""
+    readonly property bool batCharging: batKernel !== "" ? batKernel === "Charging"
+        : batDev && batDev.state === UPowerDeviceState.Charging
+    Connections { target: root.batDev; function onStateChanged() { root.batKernel = ""; } }
     // Quickshell's own UPowerDevice.healthSupported reports false on this
     // hardware even though `upower -i` reports a real capacity figure — read
     // charge_full/charge_full_design directly instead (same ratio upower
@@ -427,8 +436,44 @@ Scope {
             onTriggered: batHealthRead.running = true }
 
     readonly property real batSizeWh: batDev ? batDev.energyCapacity : 0
-    readonly property real batTimeSeconds: root.batCharging ? (batDev ? batDev.timeToFull : 0) : (batDev ? batDev.timeToEmpty : 0)
+    // UPower's time to full is linear in what is left to fill, so with the
+    // limit on, the time to 80 is its share of that.
+    readonly property real batTimeSeconds: !batDev ? 0 : !root.batCharging ? batDev.timeToEmpty
+        : batDev.timeToFull * (root.batTarget >= 100 ? 1
+            : Math.max(0, root.batTarget - root.batCap) / Math.max(1, 100 - root.batCap))
     readonly property string batTimeLabel: root.batCharging ? "Time to Full Charge" : "Time Remaining"
+
+    // ---- battery care: stop charging at 80% --------------------------------
+    // scripts/battery-care.sh decides everything, including whether this
+    // laptop can do it at all: an empty answer hides the row. "on" or "off",
+    // and no level to choose: this EC silently ignores most values (the script).
+    property string careState: ""
+    property string carePending: ""
+    readonly property int batTarget: root.careState === "on" ? 80 : 100
+    Process {
+        id: careRead
+        command: [root.sideScriptDir + "/battery-care.sh", "get"]
+        stdout: StdioCollector { onStreamFinished: {
+            var v = (this.text || "").trim();
+            if (root.carePending !== "") {
+                if (v !== root.carePending) return;   // the click has not landed yet
+                root.carePending = "";
+                careSettle.stop();
+            }
+            root.careState = v;
+        } }
+    }
+    Timer { interval: 2000; running: root.batVisible; repeat: true; triggeredOnStart: true
+            onTriggered: careRead.running = true }
+    function setBatteryCare(on) {
+        root.careState = root.carePending = on ? "on" : "off";
+        root.run(root.shq(root.sideScriptDir + "/battery-care.sh") + " " + root.careState);
+        careSettle.restart();
+    }
+    // Then show the truth: a refused write leaves the limit off, and says so
+    // in a notification of its own. Past the script's 15 s wait for its lock.
+    Timer { id: careSettle; interval: 16000
+            onTriggered: { root.carePending = ""; careRead.running = true; } }
 
     // ---- power profiles (the battery panel's picker) ----------------------
     // The three platform profiles, driven through scripts/power-profile.sh
@@ -2884,6 +2929,8 @@ Scope {
         // Bound to nothing — SUPER+B already opens finder's picker — but it is
         // what makes the row testable without a pointer.
         function profile(name: string): void { root.setPowerProfile(name); }
+        function care(on: bool): void { root.setBatteryCare(on); }
+        function status(kernel: string): void { root.batKernel = kernel; }
     }
 
     // Any dropdown by its togglePanel() key — cc, cal, bat, net, bt, aud,

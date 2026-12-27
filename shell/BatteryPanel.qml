@@ -11,9 +11,12 @@ PkPanel {
     readonly property var dev: bar.batDev
     readonly property real eta: dev ? bar.batTimeSeconds : 0
     readonly property bool low: bar.batCap <= 20 && !bar.batCharging
-    sub: eta > 0 ? bar.fmtDuration(eta) + (bar.batCharging ? " to full" : " left")
+    sub: eta > 0 ? bar.fmtDuration(eta) + (!bar.batCharging ? " left" : bar.batTarget < 100 ? " to " + bar.batTarget + "%" : " to full")
        : dev && dev.state === UPowerDeviceState.FullyCharged ? "Fully charged"
-       : !UPower.onBattery ? "Plugged in" : ""
+       : UPower.onBattery ? ""
+       : bar.batTarget < 100 && !bar.batCharging && bar.batCap >= bar.batTarget - 1 ? "Holding at " + bar.batCap + "%"
+       : bar.batCharging ? "Charging"     // no estimate yet
+       : "Plugged in"
 
     // The past is UPower's own record: it keeps every reading and hands back
     // (time, percent, state), newest first. Nothing here has to log anything.
@@ -76,7 +79,7 @@ PkPanel {
                 }
                 const ink = p.low ? Pk.danger : Pk.accent
                 if (fut > 0) {
-                    const ty = Y(p.bar.batCharging ? 100 : fut < p.eta ? cap * (1 - fut / p.eta) : 0), sy = Y(cap)
+                    const ty = Y(p.bar.batCharging ? p.bar.batTarget : fut < p.eta ? cap * (1 - fut / p.eta) : 0), sy = Y(cap)
                     const len = Math.hypot(end - nx, ty - sy)
                     c.fillStyle = ink
                     for (let s = 13; s < len - 6; s += 7) {
@@ -223,6 +226,26 @@ PkPanel {
                         trail: "Powering · " + p.modeLabel(modelData.mode)
                     }
                 }
+            }
+        }
+    }
+    PkReveal {
+        shown: p.bar.careState !== ""
+        PkWell {
+            implicitHeight: 54
+            radius: 19
+            RowLayout {
+                anchors { fill: parent; leftMargin: 17; rightMargin: 14 }
+                spacing: 12
+                PkText { text: Pk.g(0xf12a3); font.pixelSize: 15; color: Pk.dim   // md-battery-lock
+                         Layout.preferredWidth: 18; horizontalAlignment: Text.AlignHCenter }
+                ColumnLayout {
+                    Layout.fillWidth: true
+                    spacing: 1
+                    PkText { text: "Battery care" }
+                    PkText { text: "Stops charging at 80%"; color: Pk.dim; font.pixelSize: Pk.fsSmall }
+                }
+                PkSwitch { checked: p.bar.careState === "on"; onToggled: (on) => p.bar.setBatteryCare(on) }
             }
         }
     }

@@ -1,4 +1,5 @@
 7zip
+adw-gtk-theme
 arch-wiki-docs
 asusctl
 base
@@ -88,6 +89,7 @@ llama-cpp
 lua54
 man-db
 man-pages
+materia-gtk-theme
 mesa-utils
 meson
 minicom
@@ -104,7 +106,6 @@ nvidia-utils
 nwg-displays
 obs-studio
 obsidian
-obsidian-icon-theme
 ollama-cuda
 opencode
 otf-codenewroman-nerd
@@ -139,6 +140,7 @@ syntax-highlighting
 system-config-printer
 tailscale
 tealdeer
+tela-circle-icon-theme-standard
 terminus-font
 tesseract-data-eng
 tmux

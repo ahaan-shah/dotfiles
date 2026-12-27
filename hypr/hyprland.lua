@@ -1792,6 +1792,46 @@ hl.window_rule({
     center = true,
 })
 
+-- Ahaan's own apps: easycalc, docview, allwrite
+--
+-- Sizes he set by hand and kept, measured live 2026-12-27 at 1440 x 810
+-- logical: 414 x 529, 1100 x 740 and 668 x 687. Position is global-float's.
+--
+-- The rule alone covers a window that OPENS floating. One that opened tiled
+-- and is floated later ignores it: measured the same day on a throwaway kitty,
+-- SUPER+W gave the client's own 640 x 400, not the rule's size. So the hook
+-- below sets the size again whenever one of these goes from tiled to floating,
+-- by SUPER+W or by a window mode switch. The dispatcher refuses the
+-- "(monitor_w*...)" strings, hence the arithmetic; it lands centred.
+local ownAppSizes = {
+    ["easycalc"]        = { 0.2875, 0.6531 },
+    ["dev.docview.app"] = { 0.7639, 0.9136 },
+    ["allwrite"]        = { 0.4639, 0.8481 },
+}
+for class, f in pairs(ownAppSizes) do
+    hl.window_rule({
+        name  = class:gsub("%.", "-") .. "-float",
+        match = { class = "^(" .. class:gsub("%.", "\\.") .. ")$" },
+        size  = {"(monitor_w*" .. f[1] .. ")", "(monitor_h*" .. f[2] .. ")"},
+    })
+end
+-- `changes.float` is set only when the float state itself changed. pcall so a
+-- window or monitor vanishing mid-event costs a size, never the config.
+pcall(function()
+    hl.on("window.update_state", function(w, changes)
+        pcall(function()
+            local f = w and ownAppSizes[w.class]
+            if not f or not w.floating or changes.float == nil then return end
+            local m = w.monitor
+            hl.dispatch(hl.dsp.window.resize({
+                x = math.floor(m.width  / m.scale * f[1] + 0.5),
+                y = math.floor(m.height / m.scale * f[2] + 0.5),
+                window = "address:" .. w.address,
+            }))
+        end)
+    end)
+end)
+
 
 ------------------------------------------------------------------
 -- THE CAPTURE SUBMAP

@@ -37,6 +37,12 @@ fi
 THEME="${THEME:-Papirus-Dark}"
 
 ROOTS=("/usr/share/icons" "$HOME/.local/share/icons" "$HOME/.icons")
+# And wherever else the desktop looks: /usr/local/share, flatpak's exports.
+IFS=: read -ra _xdg <<< "${XDG_DATA_DIRS:-/usr/local/share:/usr/share}"
+for _d in "${_xdg[@]}"; do
+    _d="${_d%/}/icons"
+    case " ${ROOTS[*]} " in *" $_d "*) ;; *) [ -d "$_d" ] && ROOTS+=("$_d") ;; esac
+done
 
 # index.theme's Inherits= — a theme is allowed to say what it falls back to, and
 # honouring it is why e.g. a Papirus variant still resolves icons that only the
@@ -45,36 +51,79 @@ inherits_of() {
     local t="$1" r
     for r in "${ROOTS[@]}"; do
         [ -f "$r/$t/index.theme" ] || continue
-        sed -n 's/^Inherits=//p' "$r/$t/index.theme" | head -1 | tr ',' '\n' \
+        sed -n 's/^Inherits=//p' "$r/$t/index.theme" | head -1 | tr -d '\r' | tr ',' '\n' \
             | sed 's/^[[:space:]]*//; s/[[:space:]]*$//' | grep -v '^$'
         return
     done
 }
 
-# Every `apps` directory a theme actually has, largest-first.
+# "<size>\t<dir>" for each directory index.theme files under Applications. This
+# is the theme's own statement of where its app icons are, so no folder layout
+# has to be guessed: Papirus has 64x64/apps, WhiteSur apps/scalable, elementary
+# apps@2x/48, Oxygen base/48x48/apps, Obsidian's recolours appscol/96.
+# Each layout guessed before this missed the next one: WhiteSur, Breeze and
+# Obsidian until 2026-12-27, then Oxygen. MATE-Faenza gives no Context at all,
+# so a path with an `apps` part counts too.
+# A Scalable directory reports 0 when it says so by name (sorted last, see
+# below), and its MaxSize when its nominal Size is tiny.
+declared_dirs_of() {
+    local t="$1" r
+    for r in "${ROOTS[@]}"; do
+        [ "$(grep -c '^Directories' "$r/$t/index.theme" 2>/dev/null || true)" -gt 0 ] 2>/dev/null || continue
+        tr -d '\r' < "$r/$t/index.theme" | awk '
+            function flush() {
+                if (dir != "" && dir !~ /symbolic/ && (ctx == "applications" || dir ~ /(^|\/)apps(@[^\/]*)?(\/|$)/)) {
+                    if (dir ~ /scalable/) size = 0
+                    else if (type == "scalable" && size < 32 && max > size) size = max
+                    printf "%d\t%s\n", size, dir
+                }
+                dir = ""; ctx = ""; type = ""; size = 0; max = 0
+            }
+            /^\[/ { flush(); if ($0 != "[Icon Theme]") { dir = $0; gsub(/^\[|\][ \t]*$/, "", dir) } next }
+            { k = v = $0; sub(/[ \t]*=.*/, "", k); sub(/^[^=]*=[ \t]*/, "", v); k = tolower(k) }
+            k == "context" { ctx = tolower(v) }
+            k == "type"    { type = tolower(v) }
+            k == "size"    { size = v + 0 }
+            k == "maxsize" { max = v + 0 }
+            END { flush() }'
+        return
+    done
+}
+
+# Every app-icon directory a theme actually has, largest-first.
 #
-# -L because of the Papirus symlinks above. The sort key is the leading number
-# of the parent directory, descending, so a 128x128 icon is preferred over a
-# 24x24 one; `scalable` has no number, sorts as 0, and is appended last —
-# deliberately, since an SVG that some themes ship alongside sized PNGs should
-# not out-rank a correctly sized raster.
+# The declared ones, then any found by name on disk, for a theme whose
+# index.theme leaves some out. Declared directories that do not exist are
+# dropped (Adwaita lists 16x16/apps and has none).
+#
+# -L because of the Papirus symlinks above. The sort key is the icon size,
+# descending, so a 128x128 icon is preferred over a 24x24 one; `scalable` sorts
+# as 0, last, deliberately, since an SVG that some themes ship alongside sized
+# PNGs should not out-rank a correctly sized raster.
 apps_dirs_of() {
-    local t="$1" r d
+    local t="$1" r size d declared
+    declared="$(declared_dirs_of "$t")"
     for r in "${ROOTS[@]}"; do
         [ -d "$r/$t" ] || continue
-        find -L "$r/$t" -mindepth 1 -maxdepth 2 -type d -name apps 2>/dev/null
-    done | while read -r d; do
-        local parent size
-        parent="$(basename "$(dirname "$d")")"
-        size="${parent%%x*}"
-        case "$size" in ''|*[!0-9]*) size=0 ;; esac
+        while IFS=$'\t' read -r size d; do
+            [ -n "$d" ] && [ -d "$r/$t/$d" ] && printf '%s\t%s\n' "$size" "$r/$t/$d"
+        done <<< "$declared"
+        find -L "$r/$t" -mindepth 1 -maxdepth 2 -type d \
+            \( -name apps -o -path "$r/$t/apps/*" \) ! -path '*symbolic*' 2>/dev/null |
+        while read -r d; do
+            size="$(basename "$d")"
+            [ "$size" = apps ] && size="$(basename "$(dirname "$d")")"
+            size="${size%%[x@]*}"
+            case "$size" in ''|*[!0-9]*) size=0 ;; esac
+            printf '%s\t%s\n' "$size" "$d"
+        done
+    done | awk -F'\t' '
         # Skip the tiny variants. The shells draw these at 32-64px, so a 16x16
-        # copy of an icon that also exists at 128 is dead weight — and Papirus
+        # copy of an icon that also exists at 128 is dead weight, and Papirus
         # ships every icon at seven sizes, which is what made an unfiltered
         # scan take 1.2s at every shell startup. `scalable` (size 0) is kept.
-        if [ "$size" -ne 0 ] && [ "$size" -lt 32 ]; then continue; fi
-        printf '%s\t%s\n' "$size" "$d"
-    done | sort -rn -k1,1 | cut -f2-
+        !($2 in seen) { seen[$2]; if ($1 == 0 || $1 >= 32) print }' |
+    sort -s -rn -k1,1 | cut -f2-
 }
 
 emit_theme() {
