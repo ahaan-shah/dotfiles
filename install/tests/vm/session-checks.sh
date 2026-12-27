@@ -63,6 +63,7 @@ while IFS= read -r line; do
         if out "$p"; then t "left out: $p" "! { $have; }"; else t "app: $p" "$have"; fi
     done
 done <~/.config/dotfiles/install/packages/apps.txt
+t "filefinder: installed, opens folders" 'pacman -Q filefinder && [ "$(xdg-mime query default inode/directory)" = filefinder.desktop ]'
 t "controls remain whatever was left out" 'for c in mpv imv wiremix bluetui impala playerctl; do command -v $c || exit 1; done'
 t "EVE: chat.py runs"               'cd ~/.config/jarvis && python3 -c "import chat" '
 if out claude-code && out openai-codex && out agy && out opencode; then

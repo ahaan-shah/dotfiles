@@ -1286,6 +1286,25 @@ phase_tools() {
         fi
     done
 
+    # filefinder, his file manager (public since 2026-12-27). On no list to uncheck:
+    # SUPER+E, folders in the launcher and every Open/Save dialog
+    # (hyprland-portals.conf) are it, so without it they do nothing or fall back to
+    # GTK. Unlike the three above it is a pacman package: its install.sh checks the
+    # release's sha256 and runs `pacman -U`, which brings the dependencies.
+    #
+    # That script asks pacman's Y/n on /dev/tty when its stdin is the pipe, and the
+    # engine runs inside a pty (lib/ui.sh), so it would wait there for an answer
+    # nobody can see. setsid takes the terminal away and it uses --noconfirm. It is
+    # root from outside because a sudo in there would have no terminal to find its
+    # ticket by. Tried 2026-12-28 in a pty: -U --needed without setsid, --noconfirm
+    # with. No --default or --picker: mimeapps.list and the portal file say both.
+    if have filefinder; then
+        skip "filefinder already installed"
+    else
+        sudo_refresh
+        try_tool "filefinder" "curl -fsSL https://raw.githubusercontent.com/ahaan-shah/filefinder/main/install.sh | sudo setsid -w sh"
+    fi
+
     # Launcher entries that travelled without their program. wwrite, magpie,
     # opentern, spotsie and herdr-app are built from Ahaan's own repos and are
     # in no package and no mirror, so here each would be a launcher row that
@@ -3010,6 +3029,9 @@ phase_verify() {
     else
         bad "EVE: none of claude, codex, agy and opencode is installed"
     fi
+
+    # In no manifest, so the sweep below cannot miss it.
+    check "filefinder installed (SUPER+E, folders, Open/Save dialogs)" "pacman -Qq filefinder"
 
     # ── every package the manifests name ───────────────────────────────
     # pacman -Q rather than PKG_FAILED, so this also holds for `--only verify`

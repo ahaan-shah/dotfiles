@@ -167,8 +167,8 @@ keyd                      # capslock remap (see system/keyd/default.conf)
 
 # ── file manager / desktop plumbing ───────────────────────────────────
 # No file manager here since 2026-12-22: nautilus went with the other apps Ahaan no
-# longer has. SUPER+E runs his own filefinder, which is in no package this list can
-# name, so a fresh machine has none until it is built from github.com/ahaan-shah/filefinder.
+# longer has. SUPER+E runs his own filefinder, which no repository carries, so the
+# tools phase installs it from its GitHub release (2026-12-28).
 gvfs
 gvfs-mtp
 gvfs-smb

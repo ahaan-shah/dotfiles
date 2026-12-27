@@ -95,7 +95,8 @@ openai-codex
 opencode                  # EVE's free models, for when Claude is out of usage
 poppler-glib              # docview reads PDFs with it. No row of its own in apps.txt:
                           #   3 MB, and other packages pull it in anyway
-qt6-webengine             # docview's HTML view (its row in apps.txt, 284 MB)
+qt6-webengine             # docview's HTML view, 284 MB. Not in docview's row since
+                          #   2026-12-28: filefinder depends on it, so it is here anyway
 r
 steam                     # multilib; phase_packages enables that repo first
 syntax-highlighting

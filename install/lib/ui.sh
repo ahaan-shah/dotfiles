@@ -541,7 +541,7 @@ screen_pick() {
 SNAME=() SWEIGHT=() TOTAL=1 MINUTES=0
 add_step() { SNAME+=("$1"); SWEIGHT+=("$2"); TOTAL=$((TOTAL + $2)); }
 build_steps() {
-    local i w apps=0 gets=30 aur
+    local i w apps=0 gets=50 aur    # 20 of it is filefinder, which has no row
     SNAME=() SWEIGHT=() TOTAL=0
     aur=" $(manifest_names 50-aur | tr '\n' ' ') "
     for ((i = 0; i < CLEN[0]; i++)); do

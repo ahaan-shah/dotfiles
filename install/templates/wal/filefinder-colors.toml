@@ -1,0 +1,37 @@
+# Filefinder palette, rendered by pywal to ~/.cache/wal/filefinder-colors.toml.
+# Install: cp packaging/wal/filefinder-colors.toml ~/.config/wal/templates/
+# Role names follow the keys Filefinder's theme core reads (src/theme/tokens.rs).
+mode = "dark"
+
+background = "{background}"
+dark_background = "{color0}"
+foreground = "{foreground}"
+bright_foreground = "{color15}"
+dark_foreground = "{color8}"
+muted = "{color8}"
+selection = "{color8}"
+accent = "{color4}"
+
+red = "{color1}"
+green = "{color2}"
+yellow = "{color3}"
+blue = "{color4}"
+magenta = "{color5}"
+cyan = "{color6}"
+
+color0 = "{color0}"
+color1 = "{color1}"
+color2 = "{color2}"
+color3 = "{color3}"
+color4 = "{color4}"
+color5 = "{color5}"
+color6 = "{color6}"
+color7 = "{color7}"
+color8 = "{color8}"
+color9 = "{color9}"
+color10 = "{color10}"
+color11 = "{color11}"
+color12 = "{color12}"
+color13 = "{color13}"
+color14 = "{color14}"
+color15 = "{color15}"
