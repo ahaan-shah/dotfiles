@@ -163,6 +163,46 @@ PkPanel {
             }
         }
     }
+    // What this machine shares, and who is on it (TailscaleState, "Shared from
+    // this PC").
+    PkReveal {
+        shown: p.up && p.selId === "" && TailscaleState.shares.length > 0
+        spacing: 3
+        PkText { Layout.leftMargin: 6; Layout.bottomMargin: 2; text: "Shared from this PC"; color: Pk.dim; font.pixelSize: Pk.fsSmall }
+        Repeater {
+            model: TailscaleState.shares.length      // by count: a poll must not rebuild a row mid-press
+            delegate: Rectangle {
+                id: sh
+                required property int index
+                readonly property var o: TailscaleState.shares[index] || ({ key: "", name: "", icon: 0, who: [], on: false, fixed: true })
+                readonly property bool tail: index === TailscaleState.shares.length - 1
+                Layout.fillWidth: true
+                implicitHeight: 46
+                color: Pk.well
+                topLeftRadius: index === 0 ? Pk.wellRadius : 6; topRightRadius: topLeftRadius
+                bottomLeftRadius: tail ? Pk.wellRadius : 6; bottomRightRadius: bottomLeftRadius
+                RowLayout {
+                    anchors { fill: parent; leftMargin: 17; rightMargin: 14 }
+                    spacing: 12
+                    PkText { text: Pk.g(sh.o.icon); font.pixelSize: 15; color: TailscaleState.shareOn(sh.o) ? Pk.text : Pk.dim
+                             Layout.preferredWidth: 18; horizontalAlignment: Text.AlignHCenter }
+                    ColumnLayout {
+                        Layout.fillWidth: true
+                        spacing: 1
+                        PkText { Layout.fillWidth: true; text: sh.o.name }
+                        PkText { Layout.fillWidth: true; text: TailscaleState.shareSub(sh.o); font.pixelSize: Pk.fsSmall
+                                 color: sh.o.open ? Pk.danger : Pk.dim }
+                    }
+                    PkSwitch {
+                        visible: !sh.o.fixed
+                        checked: TailscaleState.shareOn(sh.o)
+                        opacity: TailscaleState.busy ? 0.6 : 1
+                        onToggled: (v) => TailscaleState.setShare(sh.o, v)
+                    }
+                }
+            }
+        }
+    }
     PkReveal {
         shown: p.up && p.selId === ""
         PkSeg {

@@ -15,7 +15,7 @@ Singleton {
     // Nothing is kept across a close: the first read asks everyone again.
     onOpenChanged: {
         menuId = ""; error = ""; copied = ""
-        pings = ({}); _flag = ({}); _tries = ({}); _queue = []; waiting = ({})
+        pings = ({}); _flag = ({}); _tries = ({}); _queue = []; waiting = ({}); links = ({})
     }
 
     // BackendState: Running | Stopped | NeedsLogin | Starting | ...;
@@ -51,7 +51,10 @@ Singleton {
 
     // A status read costs 8 ms. Every 3 s was a wait you could see.
     Timer { interval: 1000; running: root.open || root.loggingIn; repeat: true; triggeredOnStart: true; onTriggered: root.refresh() }
-    function refresh() { if (!status.running) status.running = true }
+    function refresh() {
+        if (!status.running) status.running = true
+        if (root.open && root.backend === "Running" && !shareRead.running) shareRead.running = true
+    }
 
     Process {
         id: status
@@ -172,6 +175,7 @@ Singleton {
             const rc = parseInt(this.text)
             if (rc !== 0) {
                 root.want = -1
+                root.shareWant = ({})
                 root.loggingIn = false
                 // 3: the password box was cancelled, which is not an error.
                 if (rc !== 3) root.error = this.text.slice(nl + 1).trim() || "Tailscale did not answer in time"
@@ -190,6 +194,143 @@ Singleton {
         if (v && root.backend === "NeedsLogin") { login(); return }
         if (perform(["tailscale", v ? "up" : "down"])) root.want = v ? 1 : 0
     }
+    // ── Shared from this PC ────────────────────────────────────────────────
+    // One row per app other devices can reach through `tailscale serve`, and
+    // who is on it. The switch adds or removes the serve entry; the app runs
+    // on regardless. These two are listed whenever they run, shared or not;
+    // anything else served by hand is listed once it has been seen.
+    readonly property var known: [
+        { name: "T3 Code", icon: 0xf018d, kind: "https", port: 443, target: "http://127.0.0.1:3773" },
+        { name: "Screen sharing", icon: 0xf0379, kind: "tcp", port: 5900, target: "tcp://127.0.0.1:5900" }
+    ]
+    property var shares: []          // { key, name, icon, kind, port, target, on, running, fixed, open, who: [names] }
+    property var shareWant: ({})     // key -> the state pressed for, as `want`
+    property var _seen: ({})         // key -> an entry not in `known`, kept so it can go back on
+
+    // SSH is not a serve entry but is a way in all the same (Ahaan: "we cant
+    // show ssh ones like herdr?"), so it has a row, last, whether on or off.
+    // Who is on: tailnet-links.sh says so within 0.2 s, this fills in the rest.
+    property var links: ({})         // local port -> "live" | "idle"
+    Process {
+        running: root.open && root.backend === "Running"
+        command: [Settings.scriptDir + "/tailnet-links.sh"]
+        stdout: SplitParser { onRead: (line) => {
+            const m = {}
+            for (const f of line.split("|")[0].trim().split(" "))
+                if (f !== "") m[f.replace("~", "")] = f.endsWith("~") ? "idle" : "live"
+            root.links = m
+            if (!shareRead.running) shareRead.running = true
+        } }
+    }
+    // The device behind a served connection is not reported anywhere, so it is
+    // whichever has traffic now: exact with one, "a or b" with more.
+    function whoIsOn() {
+        let c = root.peers.filter(d => d.path !== "")
+        if (c.length === 0) c = root.peers.filter(d => reachable(d))
+        return c.length ? c.map(d => d.name).join(" or ") : "a device"
+    }
+    Process {
+        id: shareRead
+        command: ["sh", "-c", "timeout 5 tailscale serve status --json || exit; echo; echo @@; ss -ltnH; "
+                  + "echo; echo @@; timeout 5 tailscale get ssh; \"$1\"", "sh", Settings.scriptDir + "/tailnet-ssh-who.sh"]
+        stdout: StdioCollector { onStreamFinished: root.readShares(this.text) }
+    }
+    function targetPort(t) { return Number((String(t).match(/:(\d+)(\/.*)?$/) || [])[1] || 0) }
+    // "100.1.2.3%tailscale0:443", "[fd7a::1]:443" -> [address, port]
+    function endpoint(s) {
+        const i = s.lastIndexOf(":")
+        return [s.slice(0, i).replace(/[\[\]]/g, "").replace(/%.*/, ""), Number(s.slice(i + 1))]
+    }
+    function readShares(text) {
+        const part = text.split("\n@@\n")
+        if (part.length < 3) return
+        let cfg
+        try { cfg = JSON.parse(part[0]) || {} } catch (e) { return }
+
+        const listening = {}
+        for (const l of part[1].split("\n")) {
+            const f = l.trim().split(/\s+/)
+            if (f.length < 5) continue
+            const e = endpoint(f[3])
+            if (["127.0.0.1", "0.0.0.0", "*", "::", "::1"].indexOf(e[0]) >= 0) listening[e[1]] = true
+        }
+        const names = {}
+        for (const d of root.peers) { names[d.ip] = d.name; names[d.ip6] = d.name }
+
+        const served = []
+        for (const port in (cfg.TCP || {})) {
+            const t = cfg.TCP[port], e = { port: Number(port), kind: t.HTTPS ? "https" : t.HTTP ? "http" : "tcp", target: "", fixed: false, open: false }
+            if (e.kind === "tcp") {
+                e.target = "tcp://" + (t.TCPForward || "")
+                e.fixed = !t.TCPForward || !!t.TerminateTLS
+            } else {
+                // Only the plain case, one app at "/", can be put back as it was.
+                const hosts = Object.keys(cfg.Web || {}).filter(h => h.endsWith(":" + port))
+                const h = hosts.length === 1 ? cfg.Web[hosts[0]].Handlers || {} : {}
+                e.target = (h["/"] || {}).Proxy || ""
+                e.fixed = e.target === "" || Object.keys(h).length !== 1
+            }
+            // Funnel: open to the whole internet, not just the tailnet.
+            e.open = Object.keys(cfg.AllowFunnel || {}).some(h => h.endsWith(":" + port) && cfg.AllowFunnel[h])
+            if (e.open) e.fixed = true
+            served.push(e)
+        }
+
+        const out = []
+        const add = (base, e) => {
+            const o = Object.assign({}, base, e || {}, { on: !!e })
+            o.key = base.name
+            o.running = !!listening[targetPort(o.target)]
+            const l = root.links[targetPort(o.target)]
+            // A still picture is silent too, so only https needs to be live.
+            o.who = l === "live" || (l && o.kind === "tcp") ? [whoIsOn()] : []
+            out.push(o)
+        }
+        for (const k of root.known) {
+            const i = served.findIndex(e => targetPort(e.target) === targetPort(k.target))
+            const e = i >= 0 ? served.splice(i, 1)[0] : null
+            if (e || listening[targetPort(k.target)])
+                add(Object.assign({ fixed: false, open: false }, k), e)
+        }
+        for (const e of served) {
+            const n = "Port " + (targetPort(e.target) || e.port)
+            root._seen[n] = Object.assign({ name: n, icon: 0xf059f }, e)
+        }
+        for (const n in root._seen)
+            add(root._seen[n], served.find(e => "Port " + (targetPort(e.target) || e.port) === n))
+
+        const ssh = part[2].trim().split("\n"), sshOn = ssh.shift().trim()
+        if (sshOn === "true" || sshOn === "false") {
+            const w = []
+            for (const l of ssh) {
+                const f = l.trim().split(" ")
+                if (f.length < 2) continue
+                const n = (names[f[0]] || (f[0] === "-" ? "a device" : f[0])) + (f[1] === "herdr" ? " (herdr)" : "")
+                if (w.indexOf(n) < 0) w.push(n)
+            }
+            out.push({ key: "ssh", name: "Terminal (SSH)", icon: 0xf08c0, kind: "ssh", port: 22, target: "",
+                       fixed: false, open: false, on: sshOn === "true", running: true, who: w.sort() })
+        }
+
+        const w = {}
+        for (const o of out) if (root.shareWant[o.key] !== undefined && root.shareWant[o.key] !== o.on) w[o.key] = root.shareWant[o.key]
+        setList("shareWant", w)
+        setList("shares", out)
+    }
+    function shareOn(o) { const w = root.shareWant[o.key]; return w !== undefined ? w : o.on }
+    function shareSub(o) {
+        const who = o.who.join(", ")
+        // An open connection outlives the switch (tailnet-share.sh); say so.
+        if (!shareOn(o)) return who !== "" && root.shareWant[o.key] === undefined ? "Off · " + who + " still connected" : "Off"
+        if (o.open) return "Open to the whole internet"
+        if (!o.running) return "On, but the app is not running"
+        return who !== "" ? "Connected: " + who : "On · no device connected"
+    }
+    function setShare(o, v) {
+        if (perform([Settings.scriptDir + "/tailnet-share.sh", v ? "on" : "off", o.kind, String(o.port), o.target], 30))
+            root.shareWant = Object.assign({}, root.shareWant, { [o.key]: v })
+    }
+
     function setExit(ip) { perform(["tailscale", "set", "--exit-node=" + ip]) }
 
     // From any state short of connected, a machine where tailscaled was never

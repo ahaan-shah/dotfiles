@@ -1,11 +1,12 @@
 #!/bin/bash
-# Screen sharing over Tailscale only: wayvnc on the Tailscale address, port 5900.
-# Waits for Tailscale to come up after login, restarts wayvnc if it exits.
+# Screen sharing, port 5900, on this machine only: no other device reaches it
+# until "Screen sharing" is switched on in the bar's Tailscale panel, which puts
+# `tailscale serve` in front (tailnet-share.sh). It has no password, and until
+# 2026-12-30 it listened on the Tailscale address itself, so it was open to the
+# tailnet at all times for something rarely used (Ahaan: "build the switch").
+# Restarts wayvnc if it exits.
 pgrep -x wayvnc >/dev/null && exit 0
 while true; do
-    ip=$(tailscale ip -4 2>/dev/null | head -1)
-    if [ -n "$ip" ]; then
-        wayvnc "$ip" 5900
-    fi
+    wayvnc 127.0.0.1 5900
     sleep 10
 done

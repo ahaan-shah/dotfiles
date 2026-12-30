@@ -2984,6 +2984,10 @@ Scope {
             return TailscaleState.peers.map(p => p.name + " " + TailscaleState.state(p)
                                                  + " " + TailscaleState.sub(p) + " " + TailscaleState.latency(p)).join("\n");
         }
+        // One "name: line" per shared app, as drawn. Read while the panel is open.
+        function shares(): string {
+            return TailscaleState.shares.map(o => o.name + ": " + TailscaleState.shareSub(o)).join("\n");
+        }
     }
 
     // The System dropdown without a mouse, as for display.

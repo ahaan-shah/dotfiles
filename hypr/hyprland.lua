@@ -506,7 +506,8 @@ hl.on("hyprland.start", function()
     -- 395 MB of PSS became 200. The dock came up first of the three and still
     -- does — it owns the wallpaper, which everything else draws on top of.
     hl.exec_cmd("~/.config/shell/shell-launch.sh")
-    -- screen sharing over Tailscale only (wayvnc on the 100.x address, :5900)
+    -- screen sharing: wayvnc on localhost:5900, reached only through the Tailscale
+    -- panel's switch
     hl.exec_cmd("~/.config/scripts/wayvnc-tailscale.sh")
 
     -- hl.exec_cmd("localsearch daemon -s")
